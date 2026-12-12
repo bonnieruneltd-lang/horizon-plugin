@@ -96,6 +96,7 @@ dependencies = [
  "horizon-permissions",
  "horizon-persistence",
  "horizon-region",
+ "horizon-storage",
  "horizon-text",
  "tempfile",
 ]
@@ -159,6 +160,21 @@ name = "horizon-region"
 version = "0.1.0"
 dependencies = [
  "horizon-core",
+]
+
+[[package]]
+name = "horizon-storage"
+version = "0.1.0"
+dependencies = [
+ "horizon-blockentity",
+ "horizon-core",
+ "horizon-nbt",
+ "horizon-persistence",
+ "horizon-region",
+ "serde",
+ "tempfile",
+ "thiserror",
+ "toml",
 ]
 
 [[package]]

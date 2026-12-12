@@ -9,6 +9,7 @@ members = [
     "crates/horizon-text",
     "crates/horizon-persistence",
     "crates/horizon-region",
+    "crates/horizon-storage",
     "crates/horizon-bench",
 ]
 
@@ -28,6 +29,7 @@ horizon-economy = { path = "crates/horizon-economy" }
 horizon-text = { path = "crates/horizon-text" }
 horizon-persistence = { path = "crates/horizon-persistence" }
 horizon-region = { path = "crates/horizon-region" }
+horizon-storage = { path = "crates/horizon-storage" }
 
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"

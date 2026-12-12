@@ -84,12 +84,14 @@ metrics_enabled = true
 hotspot_command = true
 
 [storage]
-# FEATURE B - pushable storage. Default off until section 2.6 tests pass.
+# FEATURE B - pushable storage. Milestone 1 implements and tests section 2.6;
+# the shipped flag stays false for a controlled rollout.
 pushable_storage = false
 max_piston_chain = 12
 cross_region_move = "defer" # allow | defer | cancel
 sticky_pull = false
 allow_double_chest_half = false
+require_both_chest_halves = true
 preserve_furnace_timers = true
 preserve_hopper_cooldown = true
 preserve_dropper_disabled = true

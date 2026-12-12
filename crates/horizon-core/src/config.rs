@@ -166,6 +166,7 @@ pub struct Storage {
     pub cross_region_move: CrossRegionMove,
     pub sticky_pull: bool,
     pub allow_double_chest_half: bool,
+    pub require_both_chest_halves: bool,
     pub preserve_furnace_timers: bool,
     pub preserve_hopper_cooldown: bool,
     pub preserve_dropper_disabled: bool,
@@ -240,6 +241,12 @@ impl WorldRules {
         if self.storage.max_piston_chain == 0 || self.storage.max_piston_chain > 12 {
             return Err(ConfigError::Invalid(
                 "storage.max_piston_chain must be in 1..=12".into(),
+            ));
+        }
+        if self.storage.allow_double_chest_half && self.storage.require_both_chest_halves {
+            return Err(ConfigError::Invalid(
+                "storage.allow_double_chest_half and storage.require_both_chest_halves are mutually exclusive"
+                    .into(),
             ));
         }
         if self.foundation.economy.allow_negative_balances {
