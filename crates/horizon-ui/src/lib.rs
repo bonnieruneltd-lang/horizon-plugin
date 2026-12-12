@@ -17,6 +17,7 @@
 
 mod chat;
 mod click;
+mod custom;
 mod display;
 mod item;
 mod menu;
@@ -29,6 +30,7 @@ pub use click::{
     mode, ClickOutcome, ClickWindow, ContainerView, RejectReason, SlotChange, WindowSession,
     MAX_VIEW_SLOTS, OUTSIDE_SLOT,
 };
+pub use custom::{CustomItemView, CustomItemViewError};
 pub use display::{
     BossBar, BossBarColor, BossBarDivision, GameMode, ScoreEntry, Scoreboard, ScoreboardPosition,
     TabEntry, TabList, Title,
