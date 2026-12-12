@@ -4,6 +4,10 @@
 //! simple wall-clock measurements; the acceptance tests use deterministic
 //! counters instead.
 
+use horizon_automation::{
+    AutoMine, AutoMineDefinition, ChestRole, NetworkItem, RoutingMode, Spawner, StorageNetwork,
+    TestMineWorld,
+};
 use horizon_blockentity::{BlockEntity, BlockEntityKind, ItemStack};
 use horizon_core::config::ItemActivator;
 use horizon_core::{BlockPos, Direction, RegionId};
@@ -65,6 +69,11 @@ fn main() {
         bench_customitems();
         return;
     }
+    if std::env::args().any(|argument| argument == "automation") {
+        println!("Horizon phase 4 benchmarks\n");
+        bench_automation();
+        return;
+    }
     println!("Horizon phase 0 benchmarks\n");
 
     bench_nbt();
@@ -78,6 +87,7 @@ fn main() {
     bench_gameplay();
     bench_progression();
     bench_customitems();
+    bench_automation();
 }
 
 fn bench_nbt() {
@@ -1009,5 +1019,116 @@ fn bench_customitems() {
     println!(
         "sha-1          : {:>8.2} MiB/s",
         (payload.len() * hashes as usize) as f64 / elapsed.as_secs_f64() / (1024.0 * 1024.0)
+    );
+}
+
+fn bench_automation() {
+    let phase4 = horizon_core::WorldRules::shipped()
+        .expect("shipped config")
+        .phase4;
+    let mut storage_settings = phase4.storage_networks.clone();
+    storage_settings.enabled = true;
+    let mut network = StorageNetwork::new("bench", storage_settings.clone());
+
+    let start = Instant::now();
+    for index in 0..1_000i32 {
+        network
+            .link_chest(
+                BlockPos::new(index, 64, 0),
+                RegionId(if index < 512 { 0 } else { 1 }),
+                ChestRole::Input,
+                [],
+            )
+            .unwrap();
+    }
+    println!(
+        "network link   : {:>8.2} us/chest (1,000 chests)",
+        start.elapsed().as_secs_f64() * 1e6 / 1_000.0
+    );
+
+    let inserts = 100_000u32;
+    let start = Instant::now();
+    for _ in 0..inserts {
+        network
+            .insert(
+                NetworkItem::new("minecraft:cobblestone", 1),
+                RoutingMode::Auto,
+            )
+            .unwrap();
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "network insert : {:>8.3} ms/insert, {:>8.2} k inserts/s (1,000 chests)",
+        elapsed.as_secs_f64() * 1e3 / f64::from(inserts),
+        f64::from(inserts) / elapsed.as_secs_f64() / 1e3
+    );
+
+    let start = Instant::now();
+    let withdrawn = network
+        .terminal_withdraw("minecraft:cobblestone", None, 100_000)
+        .unwrap();
+    let elapsed = start.elapsed();
+    println!(
+        "terminal       : {:>8.2} ms for {} items",
+        elapsed.as_secs_f64() * 1e3,
+        withdrawn.extracted
+    );
+
+    let mut spawner_settings = phase4.gui_spawners.clone();
+    spawner_settings.enabled = true;
+    let mut spawner = Spawner::new("basic");
+    let cycles = 1_000_000u32;
+    let start = Instant::now();
+    for _ in 0..cycles {
+        spawner.tick(200, false, &spawner_settings).unwrap();
+        spawner.collect_items(1);
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "spawner        : {:>8.2} M cycles/s",
+        f64::from(cycles) / elapsed.as_secs_f64() / 1e6
+    );
+
+    let mut mine_settings = phase4.auto_mines.clone();
+    mine_settings.enabled = true;
+    let mut world = TestMineWorld::new(8);
+    world.load_region(RegionId(0));
+    for x in 0..8 {
+        for y in 0..8 {
+            for z in 0..8 {
+                world.set_block(BlockPos::new(x, 64 + y, z), "minecraft:stone");
+            }
+        }
+    }
+    world.set_drops(
+        "minecraft:stone",
+        vec![NetworkItem::new("minecraft:cobblestone", 1)],
+    );
+    let mut mine_network = StorageNetwork::new("mine", storage_settings);
+    mine_network
+        .link_chest(BlockPos::new(0, 100, 0), RegionId(0), ChestRole::Input, [])
+        .unwrap();
+    let definition = AutoMineDefinition {
+        id: "bench".into(),
+        min: BlockPos::new(0, 64, 0),
+        max: BlockPos::new(7, 71, 7),
+        region: RegionId(0),
+        interval_ticks: 1,
+        blocks_per_cycle: 8,
+    };
+    let mut mine = AutoMine::new(definition).unwrap();
+    let grants: std::collections::BTreeSet<String> =
+        ["horizon.automine".to_string()].into_iter().collect();
+    let cycles = 64u32;
+    let start = Instant::now();
+    for _ in 0..cycles {
+        mine.tick(1, &mut world, &mut mine_network, &grants, &mine_settings)
+            .unwrap();
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "auto-mine      : {:>8.2} us/cycle, {} blocks mined",
+        elapsed.as_secs_f64() * 1e6 / f64::from(cycles),
+        mine.mined_total
     );
 }

@@ -30,9 +30,9 @@ fn gameplay_flags_default_off_until_accepted() {
     assert!(!rules.phase2.jobs.enabled);
     assert!(!rules.phase3.resource_pack.enabled);
     assert!(!rules.phase3.custom_items.enabled);
-    assert!(!rules.phase4.gui_spawners);
-    assert!(!rules.phase4.auto_mines);
-    assert!(!rules.phase4.storage_networks);
+    assert!(!rules.phase4.gui_spawners.enabled);
+    assert!(!rules.phase4.auto_mines.enabled);
+    assert!(!rules.phase4.storage_networks.enabled);
     assert!(!rules.phase5.ore_obfuscation);
     assert!(!rules.phase5.combat_tagging);
     assert!(!rules.phase5.chat_formatting);

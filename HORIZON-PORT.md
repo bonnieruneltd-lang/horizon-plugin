@@ -78,13 +78,18 @@ Custom item state lives in `custom_data` and is preserved byte-for-byte through
 saves, chest transfers and the Phase 2 piston pipeline. Shipped flags remain
 `false` for rollout.
 
-## Phase 4 - Automation `[ ]`
+## Phase 4 - Automation `[x]`
 
 GUI spawners producing items/XP (tiers, buffer, redstone control), configurable
 auto-mines (region, timer, output containers, permissions), storage networks
 (chest linking, input/sorting/misc routing, terminal). Target: 1,000 linked
 chests route in under 1 ms per insertion; no duplication across concurrent
 region insert/extract; restart-safe.
+
+Implementation: `crates/horizon-automation`, config reference
+`docs/phase-4.md`. The network uses item/filter indexes and a round-robin input
+cursor; a versioned snapshot rebuilds everything on load. Auto-mines buffer
+overflow instead of dropping items. Shipped flags remain `false` for rollout.
 
 ## Phase 5 - Ops/security `[ ]`
 

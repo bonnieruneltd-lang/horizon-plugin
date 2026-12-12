@@ -7,10 +7,10 @@ play-testing.
 
 This repository currently contains **Phase 0 - Foundation**, **Milestone 1 -
 Pushable storage**, **Phase 1 - Small gameplay**, **Phase 2 - Teleport +
-progression** and **Phase 3 - Custom-item engine**. Later phases, including the
-faster-redstone engine, are specified in `docs/HORIZON-REDSTONE-STORAGE.md` and
-tracked in `HORIZON-PORT.md` but remain disabled behind config flags until their
-acceptance suites pass.
+progression**, **Phase 3 - Custom-item engine** and **Phase 4 - Automation**.
+Later phases, including the faster-redstone engine, are specified in
+`docs/HORIZON-REDSTONE-STORAGE.md` and tracked in `HORIZON-PORT.md` but remain
+disabled behind config flags until their acceptance suites pass.
 
 ## Layout
 
@@ -28,7 +28,8 @@ acceptance suites pass.
 | `horizon-gameplay` | Leaf decay, vein miner, tree felling, player heads, road speed and item stacking. |
 | `horizon-progression` | Homes, warps, TPA, jobs/levels/prestige and atomic cross-server data. |
 | `horizon-customitems` | Deterministic resource packs/host and custom item state/abilities. |
-| `horizon-bench` | Phase 0-3 benchmark harness. |
+| `horizon-automation` | GUI spawners, auto-mines and indexed linked-chest storage networks. |
+| `horizon-bench` | Phase 0-4 benchmark harness. |
 
 `data/horizon_world_rules.toml` is the shipped default config. Parsing is strict
 (`deny_unknown_fields`) and values that would break vanilla parity (signal cap
@@ -60,6 +61,7 @@ cargo run --release -p horizon-bench -- storage
 cargo run --release -p horizon-bench -- gameplay
 cargo run --release -p horizon-bench -- progression
 cargo run --release -p horizon-bench -- customitems
+cargo run --release -p horizon-bench -- automation
 ```
 
 The crash test spawns `save_probe`, saves a 500-container region in a loop,
@@ -96,5 +98,11 @@ generated pack contents, atomic publish/live HTTP republish, activation and
 cooldown/charge rules, variables, ability failures, and custom NBT through
 inventory saves, chest transfer and piston moves.
 
+Phase 4 adds 26 tests across `horizon-automation`: spawner timers/buffers/
+redstone modes, auto-mine regions/timers/permissions/overflow buffering, network
+routing/terminal/NBT/limits, 1,000-chest latency, atomic restart, and concurrent
+insert/extract conservation across two regions.
+
 See `bench-phase0.txt`, `bench-milestone1.txt`, `bench-phase1.txt`,
-`bench-phase2.txt` and `bench-phase3.txt` for the benchmark output.
+`bench-phase2.txt`, `bench-phase3.txt` and `bench-phase4.txt` for the benchmark
+output.
