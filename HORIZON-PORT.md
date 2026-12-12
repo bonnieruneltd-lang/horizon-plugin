@@ -141,11 +141,17 @@ preservation table and section 2.6 tests 1-10. The shipped flag remains
 blocks terminate the chain and are validated as the destination, which is what
 makes the section 2.6 item 6 "stone at the destination" refusal possible.
 
-## Datapacks `[ ]`
+## Datapacks `[x]`
 
 Functions, loot tables, advancement triggers, density functions and
 noise settings so the 1.20.1 packs (minecarts, timber, tectonic,
-anti-seed-crack) run unchanged. Until then those four are native content.
+anti-seed-crack) run unchanged.
+
+Implementation: `crates/horizon-datapack`, documentation `docs/datapacks.md`.
+Folder and deflated-zip packs (pack_format 15) are loaded with namespace
+overrides; functions/tags/macros, loot tables, advancement requirements and
+worldgen density/noise registries are parsed. The four pack shapes load together
+in tests. Command execution is delegated to the server command sink.
 
 ## Deliberately not ported
 

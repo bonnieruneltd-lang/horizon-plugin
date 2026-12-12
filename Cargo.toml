@@ -17,6 +17,7 @@ members = [
     "crates/horizon-ops",
     "crates/horizon-voice",
     "crates/horizon-redstone",
+    "crates/horizon-datapack",
     "crates/horizon-bench",
 ]
 
@@ -44,6 +45,7 @@ horizon-automation = { path = "crates/horizon-automation" }
 horizon-ops = { path = "crates/horizon-ops" }
 horizon-voice = { path = "crates/horizon-voice" }
 horizon-redstone = { path = "crates/horizon-redstone" }
+horizon-datapack = { path = "crates/horizon-datapack" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -107,6 +107,7 @@ dependencies = [
  "horizon-blockentity",
  "horizon-core",
  "horizon-customitems",
+ "horizon-datapack",
  "horizon-economy",
  "horizon-gameplay",
  "horizon-nbt",
@@ -151,6 +152,18 @@ dependencies = [
  "horizon-persistence",
  "horizon-storage",
  "horizon-text",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "horizon-datapack"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "horizon-core",
  "serde",
  "serde_json",
  "tempfile",

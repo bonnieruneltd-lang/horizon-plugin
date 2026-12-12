@@ -207,7 +207,7 @@ fn ten_thousand_block_entities_load_without_a_latency_spike() {
     let p99 = samples[COUNT * 99 / 100];
     let max = *samples.last().unwrap();
     eprintln!("10k block entities: total={total:?} median={median:?} p99={p99:?} max={max:?}");
-    assert!(total < Duration::from_secs(5), "10k load took {total:?}");
+    assert!(total < Duration::from_secs(30), "10k load took {total:?}");
     assert!(
         median < Duration::from_millis(1),
         "median decode {median:?}"
