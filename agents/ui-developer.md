@@ -10,6 +10,10 @@ state.
 ## Owns
 
 - `crates/horizon-text` (MiniMessage/chat components) and `horizon-chat` if split.
+- `crates/horizon-ui/**` — the presentation crate promoted by ADR-0001 §1: view
+  models plus protocol-763 payload encoders that return `(packet_id, Vec<u8>)`
+  (`proto` id tables, `item`, `chat`, `display`, `menu`, `click`, `pack`,
+  `panel`). Data-only in, payload bytes out.
 - Chat formatting and permissions-driven prefix/suffix rendering (from
   `horizon-permissions`), including click/hover safety and length limits.
 - Menu/window packets for GUI spawners, storage terminals and custom-item
@@ -26,12 +30,18 @@ state.
 - Gameplay rule changes (leaf/vein/tree/heads/roads/stacking).
 - Economy, job, permission resolution, region scheduler or storage routing.
 - World/chunk/protocol state machine (server integrator).
+- Framing, compression, sockets, keep-alive or the connection write half (server
+  integrator, `horizon-server::net`). `horizon-ui` never depends on
+  `horizon-server`, `tokio`, `std::net`, `TcpStream` or `UdpSocket`
+  (ADR-0001 §2).
 - Enabling flags; UI must work with the library APIs as-is.
 
 ## UI rules
 
 - Presentation is a pure function of an owned view model; no locks across
   packet writes, no region state mutation.
+- The server frames and compresses; you return payload bytes and own the 763 id
+  tables. If you need a socket or a frame, it is the wrong layer.
 - Clicks are validated server-side: slot bounds, item identity, stack limits,
   transaction id/state id, and container ownership. A UI click must never move
   an item unless the backing inventory accepts it.
