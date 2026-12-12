@@ -15,16 +15,17 @@ layer — so ownership stays disjoint.
 | Bug tester | [`agents/bug-tester.md`](agents/bug-tester.md) | Adversarial tests, fuzzing, crash/concurrency/parity/regression suites, bug reports with reproducers. Does not change gameplay. |
 | Feature implementer | [`agents/feature-implementer.md`](agents/feature-implementer.md) | New post-roadmap features, one phase per PR, behind config flags, with tests/docs and a proposed benchmark workload; the optimizer owns the harness and the number. |
 | Lead developer | [`agents/lead-dev.md`](agents/lead-dev.md) | Independent review gate for every PR, ADRs, cross-cutting API contracts, release checklist, flag-enable sign-off. Owns no feature code. |
-| Persona architect | [`agents/persona-architect.md`](agents/persona-architect.md) | `agents/**` (every playbook file), persona/voice sections, prompt templates and versioning, persona evaluation/red-team, onboarding briefs, personality matrix. No feature code or technical sign-off. |
+| Persona architect | [`agents/persona-architect.md`](agents/persona-architect.md) | `agents/**` (every playbook file), `prompts/**` (brief/prompt templates and versioning), persona/voice sections, persona evaluation/red-team, onboarding briefs, personality matrix. No feature code or technical sign-off. |
 | Optimizer | [`agents/optimizer.md`](agents/optimizer.md) | `horizon-bench` harness numbers, `bench-*.txt` baselines, the measurement protocol, and the mandatory median/spread co-sign on every performance claim. No feature semantics, flag enablement or release sign-off. |
 
 The integration roadmap and acceptance gates are in
 [`docs/server-integration-plan.md`](docs/server-integration-plan.md).
 
-The **persona architect** owns `agents/**` — every playbook file — so exactly one
-role owns the playbooks. The **lead developer** keeps `AGENTS.md`,
-`docs/server-integration-plan.md` and `docs/adr/**`, and applies the roster and
-matrix rows the persona architect drafts. The **optimizer** owns `bench-*.txt`
+The **persona architect** owns `agents/**` — every playbook file — and `prompts/**`
+(the brief contract and prompt templates), so exactly one role owns the playbooks.
+The **lead developer** keeps `AGENTS.md`, `docs/server-integration-plan.md` and
+`docs/adr/**`, and applies the roster and matrix rows the persona architect
+drafts. The **optimizer** owns `bench-*.txt`
 and the benchmark numbers. Persona changes are drafted by the persona architect
 and approved by the lead developer for technical accuracy; a persona can never
 relax the shared rules below.
