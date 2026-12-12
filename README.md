@@ -5,10 +5,10 @@ Native Rust reimplementation of a Folia plugin stack for Minecraft 1.20.1
 loading: behaviour is clean-room reimplemented from documented behaviour and
 play-testing.
 
-This repository currently contains **Phase 0 - Foundation** and **Milestone 1 -
-Pushable storage**. Later phases, including the faster-redstone engine, are
-specified in `docs/HORIZON-REDSTONE-STORAGE.md` and tracked in
-`HORIZON-PORT.md` but remain disabled behind config flags until their
+This repository currently contains **Phase 0 - Foundation**, **Milestone 1 -
+Pushable storage** and **Phase 1 - Small gameplay**. Later phases, including the
+faster-redstone engine, are specified in `docs/HORIZON-REDSTONE-STORAGE.md` and
+tracked in `HORIZON-PORT.md` but remain disabled behind config flags until their
 acceptance suites pass.
 
 ## Layout
@@ -24,7 +24,8 @@ acceptance suites pass.
 | `horizon-persistence` | Atomic writes, per-region dirty generations, checksummed region store, async save timer. |
 | `horizon-region` | Per-region FIFO/priority queues, deterministic ticks, backpressure, ordered locks. |
 | `horizon-storage` | Pushable-storage snapshots and the piston move pipeline (section 2). |
-| `horizon-bench` | Phase 0 and milestone 1 benchmark harness. |
+| `horizon-gameplay` | Leaf decay, vein miner, tree felling, player heads, road speed and item stacking. |
+| `horizon-bench` | Phase 0, milestone 1 and phase 1 benchmark harness. |
 
 `data/horizon_world_rules.toml` is the shipped default config. Parsing is strict
 (`deny_unknown_fields`) and values that would break vanilla parity (signal cap
@@ -53,6 +54,7 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo run --release -p horizon-bench
 cargo run --release -p horizon-bench -- storage
+cargo run --release -p horizon-bench -- gameplay
 ```
 
 The crash test spawns `save_probe`, saves a 500-container region in a loop,
@@ -74,5 +76,10 @@ container kind, config strictness, chain limits, sticky pull, refusals,
 notification order, a 100-push leak test and a scheduler-backed deferred
 cross-region move.
 
-See `bench-phase0.txt` for the phase 0 benchmark output and
-`bench-milestone1.txt` for the 100-push before/after numbers.
+Phase 1 adds 34 tests across `horizon-gameplay`: every rule, a headless-world
+integration path per feature, strict config validation, hopper pickup merging,
+and a two-region isolation suite that also runs two regions on separate
+threads.
+
+See `bench-phase0.txt`, `bench-milestone1.txt` and `bench-phase1.txt` for the
+benchmark output.

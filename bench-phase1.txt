@@ -1,0 +1,9 @@
+Horizon phase 1 benchmarks
+
+leaf decay     :     9.73 us/plan (9^3 canopy, delay 1 tick)
+vein miner     :     6.12 us/vein (BFS, 32 of 64 blocks)
+vein baseline  :    66.30 us/vein (naive 64^3 region scan)
+tree felling   :     2.28 us/tree (16 logs, replant)
+player heads   :     1.51 M rolls/s (1000000 heads)
+road speed     :    92.28 M lookups/s (checksum 135000000)
+item stacking  :     0.15 M spawns/s (1563 drops after 100000 spawns)

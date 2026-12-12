@@ -92,6 +92,7 @@ dependencies = [
  "horizon-blockentity",
  "horizon-core",
  "horizon-economy",
+ "horizon-gameplay",
  "horizon-nbt",
  "horizon-permissions",
  "horizon-persistence",
@@ -124,6 +125,16 @@ name = "horizon-economy"
 version = "0.1.0"
 dependencies = [
  "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "horizon-gameplay"
+version = "0.1.0"
+dependencies = [
+ "horizon-blockentity",
+ "horizon-core",
+ "horizon-nbt",
  "thiserror",
 ]
 

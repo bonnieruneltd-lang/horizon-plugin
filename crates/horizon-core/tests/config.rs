@@ -18,12 +18,12 @@ fn shipped_config_parses_and_round_trips() {
 #[test]
 fn gameplay_flags_default_off_until_accepted() {
     let rules = WorldRules::shipped().unwrap();
-    assert!(!rules.phase1.leaf_decay);
-    assert!(!rules.phase1.vein_miner);
-    assert!(!rules.phase1.tree_felling);
-    assert!(!rules.phase1.player_heads);
-    assert!(!rules.phase1.road_speed);
-    assert!(!rules.phase1.item_stacking);
+    assert!(!rules.phase1.leaf_decay.enabled);
+    assert!(!rules.phase1.vein_miner.enabled);
+    assert!(!rules.phase1.tree_felling.enabled);
+    assert!(!rules.phase1.player_heads.enabled);
+    assert!(!rules.phase1.road_speed.enabled);
+    assert!(!rules.phase1.item_stacking.enabled);
     assert!(!rules.phase2.homes);
     assert!(!rules.phase2.warps);
     assert!(!rules.phase2.tpa);

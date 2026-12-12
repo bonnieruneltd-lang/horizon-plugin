@@ -40,13 +40,100 @@ minor_units_per_major = 100
 allow_negative_balances = false
 journal_fsync = true
 
-[phase1]
-leaf_decay = false
-vein_miner = false
-tree_felling = false
-player_heads = false
-road_speed = false
-item_stacking = false
+[phase1.leaf_decay]
+enabled = false
+max_distance = 7
+decay_delay_ticks = 1
+
+[phase1.vein_miner]
+enabled = false
+max_blocks = 32
+durability_per_block = 1
+permission = "horizon.veinminer"
+
+[phase1.vein_miner.groups.coal]
+blocks = ["minecraft:coal_ore", "minecraft:deepslate_coal_ore"]
+max_blocks = 32
+
+[phase1.vein_miner.groups.iron]
+blocks = ["minecraft:iron_ore", "minecraft:deepslate_iron_ore"]
+max_blocks = 24
+
+[phase1.vein_miner.groups.copper]
+blocks = ["minecraft:copper_ore", "minecraft:deepslate_copper_ore"]
+max_blocks = 24
+
+[phase1.vein_miner.groups.gold]
+blocks = ["minecraft:gold_ore", "minecraft:deepslate_gold_ore", "minecraft:nether_gold_ore"]
+max_blocks = 24
+
+[phase1.vein_miner.groups.redstone]
+blocks = ["minecraft:redstone_ore", "minecraft:deepslate_redstone_ore"]
+max_blocks = 16
+
+[phase1.vein_miner.groups.lapis]
+blocks = ["minecraft:lapis_ore", "minecraft:deepslate_lapis_ore"]
+max_blocks = 16
+
+[phase1.vein_miner.groups.diamond]
+blocks = ["minecraft:diamond_ore", "minecraft:deepslate_diamond_ore"]
+max_blocks = 16
+
+[phase1.vein_miner.groups.emerald]
+blocks = ["minecraft:emerald_ore", "minecraft:deepslate_emerald_ore"]
+max_blocks = 8
+
+[phase1.vein_miner.groups.nether_quartz]
+blocks = ["minecraft:nether_quartz_ore"]
+max_blocks = 16
+
+[phase1.vein_miner.groups.ancient_debris]
+blocks = ["minecraft:ancient_debris"]
+max_blocks = 8
+
+[phase1.tree_felling]
+enabled = false
+max_logs = 64
+durability_per_log = 1
+auto_replant = true
+protect_player_placed = true
+permission = "horizon.treefelling"
+
+[phase1.tree_felling.saplings]
+"minecraft:oak_log" = "minecraft:oak_sapling"
+"minecraft:spruce_log" = "minecraft:spruce_sapling"
+"minecraft:birch_log" = "minecraft:birch_sapling"
+"minecraft:jungle_log" = "minecraft:jungle_sapling"
+"minecraft:acacia_log" = "minecraft:acacia_sapling"
+"minecraft:dark_oak_log" = "minecraft:dark_oak_sapling"
+"minecraft:mangrove_log" = "minecraft:mangrove_propagule"
+"minecraft:cherry_log" = "minecraft:cherry_sapling"
+"minecraft:crimson_stem" = "minecraft:crimson_fungus"
+"minecraft:warped_stem" = "minecraft:warped_fungus"
+
+[phase1.player_heads]
+enabled = false
+drop_chance_percent = 100
+looting_bonus_percent = 1
+require_killer = true
+include_texture = true
+
+[phase1.road_speed]
+enabled = false
+apply_to_foot = false
+max_speed_percent = 200
+
+[phase1.road_speed.blocks]
+"minecraft:gold_block" = 135
+"minecraft:packed_ice" = 160
+"minecraft:blue_ice" = 200
+
+[phase1.item_stacking]
+enabled = false
+merge_radius = 0.5
+max_stack = 64
+despawn_ticks = 6000
+merge_same_owner_only = false
 
 [phase2]
 homes = false
