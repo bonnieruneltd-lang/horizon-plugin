@@ -39,7 +39,10 @@ pub use item::{
     canonical_nbt, identity_hash, identity_hash_hex, ItemIdentity, ItemNames, SlotStack, MAX_STACK,
 };
 pub use menu::{MenuSlot, MenuType, MenuWindow};
-pub use pack::{PackPrompt, PackRepublish, PackUiError};
+pub use pack::{
+    PackPrompt, PackRepublish, PackResponse, PackResponseStatus, PackSession, PackStatus,
+    PackUiError,
+};
 pub use panel::{SpawnerMenu, TerminalEntryView, TerminalMenu};
 pub use proto::{
     clientbound, serverbound, PayloadReader, PayloadWriter, ProtoError, MAX_CHAT_BYTES,

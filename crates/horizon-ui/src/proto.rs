@@ -58,6 +58,8 @@ pub mod clientbound {
 pub mod serverbound {
     /// Click Container — `0x0B` (Click Container Button is `0x0A`).
     pub const CLICK_CONTAINER: i32 = 0x0B;
+    /// Resource Pack response — `0x24` (single Result VarInt enum in 763).
+    pub const RESOURCE_PACK_RESPONSE: i32 = 0x24;
 }
 
 /// Documented maximum for a protocol string field.
@@ -79,6 +81,8 @@ pub enum ProtoError {
     InvalidUtf8,
     #[error("item registry id {0} is not known to the supplied name table")]
     UnknownItem(i32),
+    #[error("resource pack response status {0} does not exist in protocol 763")]
+    UnknownPackStatus(i32),
     #[error("slot item count {0} is not a valid 1.20.1 stack size")]
     InvalidCount(i8),
     #[error("trailing bytes after packet payload")]

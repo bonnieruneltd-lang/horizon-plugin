@@ -6,7 +6,7 @@
 //! before it reaches the wire.
 
 use crate::chat::ChatLine;
-use crate::proto::PayloadWriter;
+use crate::proto::{PayloadReader, PayloadWriter, ProtoError};
 use horizon_core::config::ResourcePackSettings;
 use horizon_customitems::{sha1_hex, PackHost, ResourcePackOffer};
 use thiserror::Error;
@@ -88,6 +88,10 @@ impl PackPrompt {
             auto_download: settings.auto_download,
         })
     }
+    /// Starts tracking one player's acceptance of this prompt.
+    pub fn session(&self) -> PackSession {
+        PackSession::offer(self)
+    }
 
     pub fn to_plain(&self) -> String {
         format!(
@@ -147,4 +151,181 @@ impl PackRepublish {
 
 fn is_sha1_hex(hash: &str) -> bool {
     hash.len() == 40 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// Result values a 1.20.1 client sends after being offered a resource pack
+/// (`Resource Pack` bound to Server, `0x24`, single VarInt enum).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackResponseStatus {
+    /// 0 — the pack was applied.
+    SuccessfullyLoaded,
+    /// 1 — the player declined the prompt.
+    Declined,
+    /// 2 — the transfer failed.
+    FailedDownload,
+    /// 3 — the player accepted and the download is running.
+    Accepted,
+}
+
+impl PackResponseStatus {
+    pub fn id(self) -> i32 {
+        match self {
+            Self::SuccessfullyLoaded => 0,
+            Self::Declined => 1,
+            Self::FailedDownload => 2,
+            Self::Accepted => 3,
+        }
+    }
+
+    pub fn from_id(id: i32) -> Option<Self> {
+        Some(match id {
+            0 => Self::SuccessfullyLoaded,
+            1 => Self::Declined,
+            2 => Self::FailedDownload,
+            3 => Self::Accepted,
+            _ => return None,
+        })
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SuccessfullyLoaded => "successfully_loaded",
+            Self::Declined => "declined",
+            Self::FailedDownload => "failed_download",
+            Self::Accepted => "accepted",
+        }
+    }
+}
+
+/// Decoded serverbound `Resource Pack` response (`0x24`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PackResponse {
+    pub status: PackResponseStatus,
+}
+
+impl PackResponse {
+    pub fn new(status: PackResponseStatus) -> Self {
+        Self { status }
+    }
+
+    /// Decodes the response payload. Unknown status ids and trailing bytes are
+    /// rejected rather than guessed: 763 only defines 0..=3.
+    pub fn decode_payload(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let mut reader = PayloadReader::new(bytes);
+        let id = reader.read_var_int()?;
+        let status = PackResponseStatus::from_id(id).ok_or(ProtoError::UnknownPackStatus(id))?;
+        reader.finish()?;
+        Ok(Self { status })
+    }
+
+    /// Resource Pack response payload (`0x24`, serverbound).
+    pub fn encode_payload(&self) -> Vec<u8> {
+        let mut writer = PayloadWriter::with_capacity(1);
+        writer.var_int(self.status.id());
+        writer.into_vec()
+    }
+}
+
+/// Per-player progress through one pack offer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackStatus {
+    Offered,
+    Accepted,
+    Downloaded,
+    Declined,
+    Failed,
+}
+
+impl PackStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Offered => "offered",
+            Self::Accepted => "accepted (downloading)",
+            Self::Downloaded => "downloaded",
+            Self::Declined => "declined",
+            Self::Failed => "failed_download",
+        }
+    }
+
+    /// `true` once the client reports the pack applied.
+    pub fn is_ready(self) -> bool {
+        matches!(self, Self::Downloaded)
+    }
+
+    /// `true` when the player needs a plain-text explanation.
+    pub fn is_problem(self) -> bool {
+        matches!(self, Self::Declined | Self::Failed)
+    }
+}
+
+/// What one player has done with the current pack offer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackSession {
+    /// Hash of the offer this session tracks.
+    pub hash: String,
+    pub status: PackStatus,
+}
+
+impl PackSession {
+    /// Starts tracking a freshly sent prompt.
+    pub fn offer(prompt: &PackPrompt) -> Self {
+        Self {
+            hash: prompt.hash.clone(),
+            status: PackStatus::Offered,
+        }
+    }
+
+    /// Applies a client response. `SuccessfullyLoaded` is sticky: a late
+    /// `Accepted`/`Declined` cannot unload a pack the client already applied.
+    pub fn apply(&mut self, response: PackResponseStatus) -> PackStatus {
+        if self.status.is_ready() && response != PackResponseStatus::SuccessfullyLoaded {
+            return self.status;
+        }
+        self.status = match response {
+            PackResponseStatus::SuccessfullyLoaded => PackStatus::Downloaded,
+            PackResponseStatus::Declined => PackStatus::Declined,
+            PackResponseStatus::FailedDownload => PackStatus::Failed,
+            PackResponseStatus::Accepted => PackStatus::Accepted,
+        };
+        self.status
+    }
+
+    /// `true` when the served prompt has a new hash (republish), so this
+    /// session's acceptance no longer applies.
+    pub fn needs_offer(&self, prompt: &PackPrompt) -> bool {
+        self.hash != prompt.hash
+    }
+
+    /// `true` when a forced prompt was declined for the current hash. Whether
+    /// that means a kick is the integrator's policy, not the UI's.
+    pub fn declined_forced(&self, prompt: &PackPrompt) -> bool {
+        prompt.forced && self.status == PackStatus::Declined && !self.needs_offer(prompt)
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.status.is_ready()
+    }
+
+    /// Plain-text status naming the exact hash the client is running.
+    pub fn status_line(&self) -> ChatLine {
+        ChatLine::text(format!(
+            "resource pack {}: {}",
+            self.hash,
+            self.status.as_str()
+        ))
+    }
+
+    /// Player-facing explanation for a declined or failed pack; `None` while
+    /// the offer, download or applied state needs no message.
+    pub fn player_notice(&self) -> Option<ChatLine> {
+        match self.status {
+            PackStatus::Declined => Some(ChatLine::text(
+                "Resource pack declined. Custom models may look wrong; accept the pack from the prompt to see them.",
+            )),
+            PackStatus::Failed => Some(ChatLine::text(
+                "Resource pack download failed. Retry from the prompt or contact an operator.",
+            )),
+            _ => None,
+        }
+    }
 }
