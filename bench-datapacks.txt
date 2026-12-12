@@ -1,3 +1,7 @@
+# BASELINE STATUS (2026-12-12): single run, grandfathered.
+# Not protocol-compliant: no run count, spread, min/max, machine or rustc version.
+# Re-baseline under agents/optimizer.md before citing as a median; do not quote a spread for these.
+
 Horizon datapack benchmarks
 
 pack load      :    69.15 ms (1001 functions, 1000 loot tables, 200 advancements, 100 density, 100 noise)
