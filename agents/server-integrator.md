@@ -49,8 +49,9 @@ layer is incomplete.
 ## First milestones (see docs/server-integration-plan.md)
 
 1. **I0** binary/config/tokio runtime/scheduler lifecycle; status ping —
-   handshake `0x00`, status request `0x01`, status JSON and the reflected
-   `long` echo; packet codec primitives.
+   handshake, status request/JSON and the ping/pong `long` echo; ids are
+   state-scoped, so cite ADR-0001 I0 item 3 and let the codec goldens own the
+   table (no numeric ids in prose); packet codec primitives.
 2. **I1** login/play state machine, compression, keep-alive, disconnect, and
    malformed VarInt/packet handling; packet codec fuzz tests. The status ping
    belongs to I0 and is not reopened here.
