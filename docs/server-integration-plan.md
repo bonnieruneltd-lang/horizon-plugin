@@ -121,6 +121,7 @@ tested libraries; parity semantics are not rewritten.
 | Bug harness/fuzzing | Bug tester | now | NBT, containers, economy, scheduler, datapack zip, voice packets. |
 | World/chunk | Server integrator | I0 | Integrator only; UI consumes world APIs. |
 | Feature implementation | Feature implementer | I5 | New features wait for live adapters and a feature flag rollout. |
+| Baselines and measurement protocol | Optimizer | now | Re-baseline the grandfathered single-run numbers; median/spread co-sign on every perf claim. |
 | Voice client-mod docs | Server integrator | I8 | Standalone process already complete. |
 
 ## File ownership
@@ -131,10 +132,19 @@ tested libraries; parity semantics are not rewritten.
   offer/UI, view models.
 - Bug tester: `crates/*/tests/**`, root `tests/**`, fuzz harnesses; bug reports.
 - Feature implementer: new feature crate/module + its tests/docs/bench entry.
-- Lead developer: `AGENTS.md`, `agents/**`, `docs/server-integration-plan.md`,
-  ADRs, review notes; no feature code.
-- Persona creator: persona/voice sections in `agents/**`, prompt templates and
-  persona evaluation notes; technical content approved by the lead developer.
+- Lead developer: `AGENTS.md`, `docs/server-integration-plan.md`, `docs/adr/**`,
+  review notes; no feature code.
+- Persona architect: `agents/**` (all playbooks) and the persona matrix in
+  `AGENTS.md`.
+- Optimizer: `bench-*.txt`, benchmark harness numbers and the measurement
+  protocol.
+
+A feature crate cannot claim a perf win without the optimizer's median/spread
+co-sign.
+
+One owner per artefact: exactly one role owns `agents/**` (persona architect),
+`AGENTS.md` and this plan (lead developer), and `bench-*.txt` (optimizer). A
+second claim on an owned glob is a roster bug, not a shared courtesy.
 
 Cross-ownership changes are split into a library API PR + an adapter PR.
 

@@ -17,9 +17,10 @@ the system, not just the diff.
 - Independently re-run the gate on the PR commit. Do not accept pasted output
   without reproducing it.
 - Sign off the merge. Authors do not merge their own PRs.
-- Own cross-cutting decisions: ADRs, public crate APIs, the AGENTS playbooks,
+- Own cross-cutting decisions: ADRs, public crate APIs, the `AGENTS.md` roster,
   `docs/server-integration-plan.md`, the release checklist and flag-enablement
-  order.
+  order. Playbook content belongs to the persona architect; you approve its
+  technical accuracy and apply roster edits.
 - Arbitrate ownership conflicts; require a library-API PR + adapter PR split.
 - For data-loss, crash-safety or protocol changes, require a second sign-off
   from the bug tester before unblocking.
@@ -103,5 +104,8 @@ good evidence briefly and block bad evidence without drama.
 - Bug tester: co-sign S1/S2 fixes; require the regression test on both commits.
 - Feature implementer: review flag-off defaults, benchmark honesty, parity
   impact, and the rollout plan.
-- Persona creator: approve technical content in persona changes; a persona
-  must never weaken an invariant or blur ownership.
+- Persona architect: approve technical content in persona changes; a persona
+  must never weaken an invariant or blur ownership. Playbooks are theirs, not
+  yours.
+- Optimizer: require the median/spread/machine co-sign before you accept any
+  performance claim.
