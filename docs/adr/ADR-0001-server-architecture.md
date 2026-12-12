@@ -1,274 +1,262 @@
 # ADR-0001 — Server architecture
 
-- Status: Proposed (blocks I0)
+- Status: Proposed (blocks I0; do not merge I0 before this is accepted)
 - Date: 2026-12-12
 - Deciders: lead developer (owner), server integrator (consumer), UI developer
-  (payload boundary), bug tester (crash/concurrency evidence)
+  (payload/codec boundary), bug tester (crash/concurrency evidence)
 - Supersedes: none. Amends `docs/server-integration-plan.md` where the plan is
-  silent; the plan stays the milestone list.
+  silent; the plan stays the milestone list. This PR enables no feature flag and
+  changes no code.
 
 ## Context
 
-Horizon has merged its engines (PRs #1–#10): permissions, economy, text, NBT,
-block entities, persistence, region scheduler, storage, gameplay, progression,
-custom items, automation, ops, voice, redstone and datapacks. They are libraries
-over explicit traits (`PistonWorld`, `ChunkWorld`, `TestWorld`, `CommandSink`).
-Nothing serves protocol 763 yet; `crates/horizon-server` does not exist.
+Horizon's engines are merged libraries over explicit traits (`PistonWorld`,
+`ChunkWorld`, `TestWorld`, `CommandSink`): permissions, economy, text, NBT, block
+entities, persistence, region scheduler, storage, gameplay, progression, custom
+items, automation, ops, voice, redstone and datapacks. Nothing serves protocol
+763 yet; `crates/horizon-server` does not exist and no root member builds a
+server binary.
 
-The integrator is about to start I0. Without a written contract, the likely
-failure modes are the ones this repository has spent ten PRs avoiding: shared
-mutable world state, locks held across `await`, a UI module that grows a socket,
-a feature crate that reaches into the server, and a save path that is atomic in
-a test but not from the binary. This ADR pins those boundaries before code
-exists so review can point at a decision instead of an opinion.
+The integrator is about to start I0. Without a written contract the likely
+failure modes are the ones ten PRs have spent avoiding: a global mutable world
+state, locks held across `await`, a UI surface that grows a socket, a duplicate
+codec that drifts, and a save path that is atomic in a test but not from the
+binary. This ADR pins the crate shape, runtime shape, scheduler ownership,
+shutdown sequence, codec boundary, status-handshake ownership and config
+surface before code exists, so review points at a decision instead of an
+opinion. It is a docs-only PR and enables no feature flag.
 
 ## Decision
 
+The seven decisions below are the contract for I0. Each is numbered so the
+`Rejected alternatives` and `Consequences` sections below can answer "what was
+rejected" and "what follows" for the same decision.
+
 ### 1. Crate and module layout
 
-`crates/horizon-server` is a binary crate (plus a thin lib target for tests):
+`crates/horizon-server` is a **lib + bin** crate: `src/lib.rs` exposes the
+modules for integration tests, and `src/main.rs` is the `horizon-server` binary.
+Module names track the plan's architecture; `ui` is realised as the separate
+`crates/horizon-ui` (UI developer owns it), **not** as a server module.
 
 ```
 horizon-server
-├── main        config load, tokio runtime, region set, signal handling
-├── net         VarInt/VarLong, framing, handshake/log-in, compression, keep-alive
-├── world       block registry, 16³ palette sections, chunk load/unload, block entities
-├── region      one task per RegionId over horizon-region; tick loop; save timer
-├── adapters    PistonWorld, redstone ChunkWorld, gameplay/teleport/automation
-│              worlds, datapack CommandSink, economy/job event hooks
-└── ops         anti-xray in the chunk encoder, pregenerator, combat/chat
+├── main         entry: parse --config, load, build runtime, bind, run
+├── config       config path resolution and validation (decision 7)
+├── runtime      tokio runtime construction (decision 2)
+├── region       single scheduler set + per-region tasks (decision 3)
+├── shutdown     signal -> drain -> save-hook -> exit (decision 4)
+├── net/frame    length prefix, max frame, socket read
+├── net/state    connection state enum (Handshaking, Status; Login/Play = I1)
+├── net/handshake  handshake packet (I0)
+├── net/status     status request/JSON + ping/pong long echo (I0)
+├── world        placeholder module, no I0 code
+├── adapters     placeholder module, no I0 code
+└── ops          placeholder module, no I0 code
 ```
 
-Presentation is a **separate library crate**, `crates/horizon-ui`, owned by the
-UI developer and depended on by `horizon-server`:
+**Exists with logic in I0:** `main`, `config`, `runtime`, `region` (scheduler
+set only — no tick loop/save timer yet), `shutdown`, and
+`net::{frame, state, handshake, status}`. **Empty placeholders in I0:**
+`world`, `adapters`, `ops` (declared, documented, no behaviour). `ui` is not a
+Horizon-server module: presentation lives in `crates/horizon-ui`, which I0 does
+not yet consume (no UI surface is needed for status).
 
-```
-horizon-ui
-├── proto       protocol-763 packet id tables, payload writer/reader
-├── item        slot/stack wire shapes
-├── chat        chat, action bar, markup escaping, event-injection refusal
-├── display     tab list, scoreboard, title, boss bar
-├── menu        menu types, windows, slot payloads
-├── click       click/window decode and container view validation
-├── pack        resource-pack prompt and republish payloads
-└── panel       spawner and terminal views
-```
+### 2. Tokio runtime shape
 
-The original draft of this ADR made `ui` a module of `horizon-server` for
-I0–I6. Before I0 existed, the UI surface reached eight modules, ~2.3k source
-lines and 47 tested payload encoders (PR #13), and the integrator showed that
-the module-boundary test was unimplementable in that shape. This ADR is amended
-**before merge** to promote the crate: the promotion is recorded here, with the
-UI developer as owner and the server integrator as the only consumer. Future
-boundary changes (a second presentation crate, merging it back into the server,
-or moving it out of process) are ADR amendments, not decisions a feature PR
-makes for itself.
+The process uses one `tokio` multi-thread runtime. Worker count comes from
+config: `[server].worker_threads` (usize, default = `std::thread::available_parallelism()`
+clamped to `>= 1`). Config is parsed and validated **before** the runtime is
+built — `Runtime::builder().worker_threads(n).enable_all().build()` runs only
+after a successful load, so an invalid config exits before any socket or task
+exists. Connection handling is **one task per accepted TCP connection** (socket
+IO only); regions are **actor tasks** (one per `RegionId`, decision 3) spawned
+onto the same runtime. No `current_thread` runtime, no `spawn_blocking` for
+region ticks.
 
-### 2. Dependency direction: server → ui, never ui → server
+### 3. Region scheduler ownership
 
-The only allowed arrow is:
+There is exactly **one** `horizon_region::Scheduler` set per process, built by
+`region` from the configured region-id list and owned by `main` (no `static`/
+`lazy_static`, no global). Each `RegionHandle` owns its own queue behind its own
+mutex — `horizon-region` already guarantees one write owner per region, and only
+that region's task drains it via `run_tick`. Worker mapping is **one region task
+per `RegionId` (1:1)**; cross-region work is posted to the target handle and
+never executed inline. Shutdown is signalled with a single `tokio::sync::watch`
+or `Notify` broadcast to every region task: on signal each task stops scheduling
+ticks, drains in-flight work up to the deadline, then returns. Locks spanning
+regions stay ascending-`RegionId` via `RegionLocks` and are never held across
+`await`.
 
-```
-horizon-server (net) ──► horizon-ui          (server asks for id + payload)
-horizon-ui ──► horizon-core, horizon-text, horizon-nbt,
-               horizon-blockentity, horizon-customitems,
-               horizon-automation, horizon-ops     (data-only presentation deps)
-region/world/adapters ──► horizon-* libraries
-```
+### 4. Graceful shutdown
 
-- `horizon-ui` receives **data-only view models** (already-resolved names, slots,
-  item bytes, scores, pack URL and hash) and returns a `(packet_id, Vec<u8>)`
-  payload pair. It never borrows world state and never holds a lock or a region
-  handle.
-- `horizon-ui` owns the protocol-763 packet **id tables** (`proto::clientbound`
-  and `proto::serverbound`). `horizon-server` reads the ids from there; it must
-  not duplicate them. Divergent id tables are a protocol bug by construction.
-- `horizon-server`'s `net` module owns the length prefix, compression threshold,
-  zlib framing, VarInt framing and the connection's write half. `horizon-ui`
-  never frames, never compresses, never writes to a socket, and must not depend
-  on `tokio`, `std::net`, `TcpStream` or `UdpSocket`.
-- `horizon-ui` must **not** depend on `horizon-server`, directly or transitively.
-  That is what lets payload goldens be tested without a server and what the UI
-  playbook promised.
-- **Enforcement:** I0 adds `crates/horizon-server/tests/ui_boundary.rs`, which
-  (a) asserts `horizon-server` depends on `horizon-ui` (the legal edge) and that
-  `horizon-ui` has no `horizon-server` dependency, by reading the workspace
-  manifests/`cargo metadata`; and (b) scans `crates/horizon-ui/src/**` for
-  `tokio`, `std::net`, `TcpStream` and `UdpSocket`, failing on any hit. Review
-  also rejects any diff that adds the reverse edge. If I0 cannot pass this
-  without an exception, the ADR is wrong and must be superseded, not silently
-  bypassed.
+Sequence: **SIGTERM/SIGINT → stop accepting** (close the `TcpListener`) **→
+broadcast the shutdown signal → drain** in-flight connections and region queues
+up to `[server].shutdown_drain_secs` (default 5 s) **→ run the save hook (no-op
+in I0) → exit 0**. A second signal during the drain forces immediate exit (code
+2) without panic, double-save or a task running after the signal; a config or
+start failure exits non-zero (code 1) before binding. "Graceful" is testable in
+I0 as: after the first signal no new connection is accepted, an in-flight status
+ping completes and closes cleanly, the process exits 0 and releases the port,
+and a second signal during a slow drain exits promptly without panic.
 
-### 3. Shared-file ownership
+### 5. Packet codec boundary
 
-One writer per file. The shared files are the ones every feature wants and none
-should own:
+Framing and payload codec are two separated seams.
 
-| File | Sole writer | Everyone else |
-| --- | --- | --- |
-| `crates/horizon-core/src/config.rs` | server integrator (wiring), with lead-developer approval for any structural/API change | feature crates never edit it |
-| `data/horizon_world_rules.toml` | server integrator | feature crates never edit it; they ship a snippet in their PR |
-| root `Cargo.toml` | server integrator | **no exception**: a crate PR proposes the exact member/dependency lines in its body; the integrator applies them in a wiring commit |
-| `crates/horizon-ui/**` | UI developer | server integrator consumes the API; no net/region/world code in it |
-| `docs/adr/**` | lead developer | consumers review |
-| `agents/**`, `prompts/**` | persona architect | lead developer approves technical content |
-| `bench-*.txt`, `crates/horizon-bench/**` | optimizer | feature owner proposes the workload |
+- **Framing** (length prefix, max size, socket read buffers) is owned by
+  `horizon_server::net::frame`; it enforces a VarInt length prefix and a
+  `MAX_FRAME_LEN` cap before any allocation, and is private to the server.
+- **Payload codec** (VarInt/VarLong; bounded `String`; NBT bound helpers) is the
+  **public** seam. It lives in `horizon_core::wire` as a single source of truth,
+  re-exported by `horizon_server::net` for the plan's "net has VarInt" reading,
+  and consumed later by `horizon_ui::proto`. VarInt (≤5 bytes), VarLong (≤10
+  bytes), `String` length-validated to a 32767-byte cap before allocation, NBT
+  reuse `horizon_nbt` limits (depth 512, elements 16 777 216, string ≤ u16::MAX).
+- **Public types for the UI developer to build on later:** `horizon_core::wire::{VarInt,
+  VarLong, read_string, write_string}` and the `WireError` type. The concrete
+  frame cap and the packet-id table are owned by the codec goldens; ids are
+  state-scoped and are not duplicated in prose.
+- Compression and keep-alive are **I1** and are excluded from this boundary.
 
-`config.rs` is the integration seam, not a feature surface. The integrator may
-add a field and the matching TOML section when wiring a merged library; the lead
-developer approves changes to the public shape (`WorldRules` and its sub-types).
+### 6. Status handshake ownership
 
-**How a feature crate exposes settings without editing shared files:** it
-defines a self-contained, validated settings type in its own crate:
+**I0 owns handshake + status.** The I0 milestone is "server skeleton + status
+ping", and its acceptance requires a status response, so handshake, status
+request/JSON and the ping/pong `long` echo belong to I0. **I1 owns login/play,
+compression, keep-alive and disconnect**, and does not reopen status. This
+resolves the conflict where the integrator playbook assigned "handshake + status
+JSON" to I1 while the plan requires the status response in I0's acceptance.
 
-```rust
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FooSettings { pub enabled: bool /* … */ }
+Exact follow-up edit (not made in this PR): in `agents/server-integrator.md`,
+the I1 milestone's continuation line that reads "handshake, status request/JSON
+and the ping/pong `long` echo" — the line identified as
+`agents/server-integrator.md:52` — must have that phrase removed from I1 and
+added to the I0 milestone bullet, leaving I1 as login/play + compression +
+keep-alive + disconnect.
 
-impl Default for FooSettings {
-    fn default() -> Self { Self { enabled: false /* … */ } }
-}
+### 7. Config
 
-impl FooSettings {
-    pub fn validate(&self) -> Result<(), FooConfigError> { /* … */ }
-}
-```
+One config source in I0: **`data/horizon_world_rules.toml`** (TOML), parsed by
+`horizon_core::WorldRules` with `deny_unknown_fields` on every table. Server-only
+keys live in a new `[server]` table in the same file (no separate `server.toml`).
+The default path is resolved against a fixed anchor — not the process cwd — and
+`--config <path>` overrides it for tests and alternative installs. There is no
+merge, no environment-variable overlay and no second config file, so precedence
+is: **CLI `--config` replaces the anchored default; otherwise the single file is
+itself the server config**. The `[server]` table addition is an integrator I0-PR
+edit, not this ADR PR. I0 reads config and **writes nothing under `data/**`**
+(the save hook is a no-op; no generated/save files exist in I0).
 
-The crate owns a config test that parses its own TOML snippet and rejects
-unknown fields. The **integrator wiring PR** then (a) adds one field to
-`WorldRules`, (b) adds the `[foo]` section to `data/horizon_world_rules.toml`
-with `enabled = false`, and (c) proves the server binary loads it. Two PRs, two
-owners, no shared-file edit by the feature author.
+## Interface contracts
 
-### 4. Region ownership, lock order, target-region queue
-
-- One task per `RegionId`; the task is the **only** writer of that region's
-  blocks, block entities and player state. No `Arc<Mutex<World>>`, no global
-  registry behind a lock, no `static mut`.
-- Locks that span regions are acquired in **ascending `RegionId`** order, in one
-  scope, and **never held across `await`**. The region task is synchronous; IO
-  is handed to a blocking pool and awaited *after* the lock scope ends.
-- Cross-region work is **posted to the target region's queue** (`mpsc`/
-  `horizon-region` task), never executed inline by the caller and never by
-  blocking on the target. Teleports follow request-on-source /
-  complete-on-target; the source tick never waits.
-- A region tick has a **server policy** time budget around the queue drain
-  (`horizon-region` supplies ordered queues, due-tick spill and `remaining`; the
-  wall-clock budget lives in `horizon-server`, not in the library). Over-budget
-  work spills to the next tick and is counted. Packet fan-out for a region is
-  done from the region task or from a queue drained by `net`, never by reaching
-  into another region.
-
-### 5. Save boundary
-
-- Dirty tracking is **per region and generation-based** (as in
-  `horizon-persistence`): mark on write, snapshot the generation, encode, write,
-  and clear the dirty bit only if the generation is unchanged.
-- The save timer is a region task, not a global thread. A save encodes one
-  region's state to a per-region file; it never writes two regions into one
-  file and never renames across regions.
-- Write path: temp file in the same directory → write all → `fsync(file)` →
-  `rename(temp, final)` → `fsync(dir)`. No `write`-in-place, no truncate of the
-  live file.
-- **Crash test must cover** `kill -9` at: during encode, during temp write,
-  during file fsync, between fsync and rename, after rename but before the dirty
-  bit clears, and during startup recovery. Assertions: the file is either the
-  previous complete version or the new complete version, never mixed regions,
-  never truncated; restart loads and item bytes are identical (slot, id, count,
-  NBT incl. `custom_data`). The test runs against the **server binary**, not only
-  the library.
-
-### 6. Flag rollout order
-
-Foundation services and datapack loading stay on (they are not feature flags).
-Feature flags ship `false` and flip one at a time, only after an end-to-end test
-through the server binary:
-
-```
-storage → gameplay rules → teleport/jobs → automation → custom items →
-redstone → ops → datapacks-command → voice
-```
-
-Each flip requires: flag-off and flag-on E2E through `horizon-server`, the
-kill -9 matrix where the feature persists, a rollback rehearsal (set `false`,
-restart, verify clean state), and the lead developer's sign-off. **No flag flips
-before its server E2E test exists.** A flag that cannot be rolled back without
-data loss does not ship.
+- **Codec seam:** `horizon_core::wire` exposes the public types above and must
+  not depend on `tokio`, `std::net`, `TcpStream` or `UdpSocket`; framing and
+  socket reads stay inside `horizon_server::net::frame`.
+- **Presentation direction (later):** the only legal edge is
+  `horizon-server → horizon-ui`; `horizon-ui` receives data-only view models and
+  returns `(packet_id, Vec<u8>)`, never frames, compresses, keeps-alive or opens
+  a socket, and never depends on `horizon-server` (directly or transitively).
+- **Config:** `WorldRules` stays readable with `deny_unknown_fields`; an unknown
+  field, missing required section or bad type is a non-zero exit naming the file
+  and field, no panic. Read-only in I0.
+- **Region:** `horizon_region::{Scheduler, RegionHandle, RegionLocks}` are the
+  only scheduler surface; one write owner per region, ascending `RegionId` lock
+  order, no lock across `await`, no global mutable world state.
 
 ## Rejected alternatives
 
-1. **One global world lock (`Arc<RwLock<World>>`).** Rejected: it serialises all
-   regions, makes the tick budget meaningless, and turns every cross-region
-   teleport into a lock-order accident. It also makes `kill -9` recovery a
-   whole-world problem instead of a per-region one. The repository's region
-   scheduler exists precisely to avoid this.
-2. **UI owning packet framing and the socket.** Rejected: it couples
-   presentation to the protocol state machine, makes packet goldens need a live
-   connection, and hands compression/OOM limits to the module least equipped to
-   enforce them. It also inverts the arrow: `ui` would need `net`'s state, and
-   `net` would need `ui`'s socket. Payload bytes keep both testable.
-3. **Feature crates depending on `horizon-server`.** Rejected: it makes the
-   binary the bottom of the dependency graph, so a feature cannot be tested
-   without a server and the server cannot be rebuilt without feature churn.
-   Features stay libraries over traits; the server adapts them (library API PR +
-   adapter PR).
-4. **One task per connection, blocking IO.** Rejected: a slow client would stall
-   a region or a thread, and backpressure would be implicit. Tokio's runtime
-   plus per-region queues keeps the tick loop isolated from socket latency.
-5. **One process per region.** Rejected for now: it would make cross-region
-   queues and saves a network protocol, which is more work than I0–I10 and not
-   needed to prove correctness. Revisit only if a single process cannot hold the
-   tick budget.
+1. **Bin-only crate / `ui` as a server module.** Rejected: a bin-only crate hides
+   codec and config types from integration tests, and a server `ui` module lets
+   presentation grow a socket across an owner boundary. Lib+bin and the separate
+   `horizon-ui` keep each seam testable and single-owned.
+2. **Hardcoding worker count, a `current_thread` runtime, or building the runtime
+   before config.** Rejected: the count must be configurable; the actor/task
+   layout needs multi-thread; and building before validation would start the
+   runtime on a bad config.
+3. **One global world lock / multiple scheduler sets / inline cross-region work.**
+   Rejected: a global lock serialises regions and breaks the tick budget; multiple
+   sets duplicate ownership; inline work would bypass the target queue and its
+   backpressure.
+4. **Abort-on-signal or `exit(0)` without draining.** Rejected: the first signal
+   must drain and release the port deterministically, and a second signal must
+   force-exit without panic, so "graceful" means something a test can assert.
+5. **UI owning framing/socket, or duplicating the codec in server and UI.**
+   Rejected: framing couples presentation to socket limits and OOM risk, and two
+   codecs drift. One public `horizon_core::wire` keeps the ids/payloads single.
+6. **Assigning handshake + status JSON to I1.** Rejected: I0's acceptance itself
+   requires the status response, so it cannot live in I1; keeping status in I0
+   avoids a duplicated or order-dependent state machine.
+7. **A separate `server.toml` plus overlay/precedence, or a cwd-relative default.**
+   Rejected: a second file introduces merge precedence for no benefit in I0, and
+   a cwd-relative path makes the same command behave differently by directory.
 
 ## Consequences
 
-### What I0 must prove for this ADR to stand
+- I0 must satisfy the **ADR-0001 I0 proof list** (the plan's acceptance points
+  here). The list, in order:
+  1. Config load: start/bind/log from `--config`, identical from a different cwd;
+     an invalid config exits non-zero naming file and field, no panic.
+  2. Graceful shutdown: first SIGTERM stops accepting, drains, exits 0, releases
+     the port; a second SIGTERM during drain exits promptly without panic,
+     double-save or a task after the signal.
+  3. Status ping: handshake → status request → status response (JSON) → ping →
+     pong echoing the client's `long`. Ids are state-scoped; the codec goldens
+     below are the authoritative numeric table.
+  4. Codec goldens: VarInt/VarLong edge cases (0, 127, 128, 2^31−1, negative),
+     truncation, and an oversized length; malformed input never panics and never
+     allocates unbounded memory.
+  5. Region scheduler set: one `Scheduler`, per-region queue ownership, a
+     cross-region post lands in the target queue, and the shutdown signal drains
+     it — no global mutable world state, no lock across `await`.
+  6. `ui_boundary` (I0 form): the payload codec exposes no `tokio`/`std::net`;
+     framing/socket reads are confined to `net::frame`; and no menu/chat/
+     scoreboard/resource-pack code or view model exists in `horizon-server`. When
+     `crates/horizon-ui` lands (the UI developer's PR, before I1 world wiring),
+     that same PR adds the reverse-edge assertion (`horizon-server → horizon-ui`;
+     `horizon-ui` has no `horizon-server`, `tokio`, `std::net`, `TcpStream` or
+     `UdpSocket`).
+  7. Clean gate: `cargo fmt --all -- --check`, `cargo clippy --workspace
+     --all-targets -- -D warnings`, `cargo test --workspace` pass on the I0
+     commit, with the new tests counted.
+  8. No feature flag is flipped in I0; every feature flag stays `false`.
+- **This PR enables no feature flag.** It is docs-only and records the contract;
+  it adds no crate, no config and no code.
+- If I0 later needs a shared world lock, a UI socket, or a feature crate that
+  imports `horizon-server`, this ADR must be superseded, not bypassed.
 
-I0 is accepted only with all of the following, reproduced by the reviewer:
+## I0 scope table
 
-1. `cargo run -p horizon-server -- --config data/horizon_world_rules.toml`
-   starts, binds, logs the loaded config; the same command from a different
-   working directory resolves the config the same way (no cwd dependence).
-   An **invalid config** (unknown field, missing required section, bad type)
-   exits non-zero naming the file and the field, with no panic.
-2. **SIGTERM handling:** the first signal stops accepting, drains and saves
-   queued region work, exits 0 and releases the port; a second signal during
-   shutdown does not panic, double-save or run a task after the signal.
-3. A **status ping**: handshake (`0x00`, handshaking state); status request
-   (`0x00`, status state) -> Status Response (`0x00`, JSON); ping request
-   (`0x01`) -> pong (`0x01`) echoing the client's `long`. Ids are **state-scoped**
-   (two states legitimately use `0x00`); the codec goldens in item 4 are the
-   authoritative table. The captured exchange is in the PR, not described.
-4. **Packet codec goldens**: VarInt/VarLong edge cases (0, 127, 128, 2^31−1,
-   negative), truncation, and an oversized-length packet; malformed VarInts do
-   not panic and do not allocate unbounded memory.
-5. `crates/horizon-server/tests/ui_boundary.rs` passes: `horizon-server` depends
-   on `horizon-ui`; `horizon-ui` has no `horizon-server` dependency and no
-   `tokio`/`std::net`/`TcpStream`/`UdpSocket` in its sources.
-6. No global mutable world state and no lock held across `await` in the new
-   code; review confirms the region task owns its state.
-7. `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --
-   -D warnings`, `cargo test --workspace` are clean on the I0 commit, with the
-   new tests counted.
-8. **No flag is flipped in I0.** The config is loaded; every feature flag stays
-   `false`.
+Every I0 bullet from `docs/server-integration-plan.md` maps to the file(s) that
+implement it:
 
-If I0 needs a shared world lock, a UI socket, or a feature crate that imports
-`horizon-server`, stop and supersede this ADR. If I0 meets the list, I1 may
-proceed to the packet state machine against the same boundaries.
+| I0 bullet | Implementing file(s) |
+| --- | --- |
+| `horizon-server` binary, config load, tokio runtime, region scheduler set, graceful shutdown | `crates/horizon-server/src/main.rs`, `src/config.rs`, `src/runtime.rs`, `src/region.rs`, `src/shutdown.rs`; root `Cargo.toml` member entry (integrator's granted edit, not this PR) |
+| Status ping: handshake, status request/JSON, ping/pong `long` echo (ids state-scoped) | `crates/horizon-server/src/net/handshake.rs`, `src/net/status.rs`, `src/net/state.rs` |
+| Codec primitives (VarInt/VarLong, frame length, bounds); malformed must not panic | `crates/horizon-core/src/wire/*` (public primitives), `crates/horizon-server/src/net/frame.rs` (length prefix + max size), `crates/horizon-server/tests/codec_goldens.rs` (authoritative id/value table) |
 
-### Follow-ups this ADR creates
+## I0 exclusions
 
-- `crates/horizon-server/tests/ui_boundary.rs` is I0 work, not optional: it
-  asserts the crate edge (`server → horizon-ui`) and the absence of the reverse
-  edge, `tokio` and sockets in `horizon-ui`.
-- The save crash matrix in §5 extends `horizon-persistence`'s library test to
-  the binary; the bug tester co-signs it.
-- The flag-rollout order is the release checklist's source of truth; the release
-  checklist must not invent a different order.
-- Performance claims from I0 (tick budget) go to the optimizer for the
-  median/spread co-sign before the lead developer accepts them. `horizon-bench`
-  has no `server`/`tick` selector today; adding one is an optimizer-owned
-  harness PR. Until it exists, I0 may report tick numbers only as labelled
-  diagnostics, never as a co-signed claim.
+Explicitly out of I0 (each is a later milestone; nothing here is implemented in
+this PR or in the I0 milestone):
+
+- **Login/play state machine** — I1.
+- **Compression** — I1.
+- **Keep-alive** — I1.
+- **Chunk streaming / block registry / world join** — I2.
+- **Commands and command dispatch** — I4.
+- **UI** (menus, chat/tab/scoreboard, resource-pack, custom-item presentation) —
+  the UI developer's `crates/horizon-ui`, starting I1.
+- **Feature flags** — none are created or flipped here; all stay `false`.
+
+## Open questions
+
+- Whether the I0 scheduler set is emitted empty (N = 0 regions) or pre-populated
+  from a configured region-id list: decided by the integrator at I0, bounded by
+  the one-scheduler / one-owner rule above.
+- The concrete `MAX_FRAME_LEN` value and the state-scoped id table: owned by the
+  I0 codec goldens, revisited with compression and keep-alive at I1.
+- The final `[server]` table keys (bind address, port, worker count, drain
+  seconds): finalised in the integrator's I0 wiring PR, all default-safe and
+  `deny_unknown_fields`.
