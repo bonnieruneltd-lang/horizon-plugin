@@ -22,6 +22,7 @@ horizon-customitems.workspace = true
 horizon-automation.workspace = true
 horizon-ops.workspace = true
 horizon-voice.workspace = true
+horizon-redstone.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 

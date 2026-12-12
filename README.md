@@ -8,8 +8,8 @@ play-testing.
 This repository currently contains **Phase 0 - Foundation**, **Milestone 1 -
 Pushable storage**, **Phase 1 - Small gameplay**, **Phase 2 - Teleport +
 progression**, **Phase 3 - Custom-item engine**, **Phase 4 - Automation**,
-**Phase 5 - Ops/security** and **Phase 6 - Voice**. Feature A (faster redstone)
-remains specified but disabled behind flags.
+**Phase 5 - Ops/security**, **Phase 6 - Voice** and **Feature A - Faster
+redstone**. Datapack-native content remains specified but not implemented.
 
 ## Layout
 
@@ -30,7 +30,8 @@ remains specified but disabled behind flags.
 | `horizon-automation` | GUI spawners, auto-mines and indexed linked-chest storage networks. |
 | `horizon-ops` | Ore obfuscation, combat tags, chat formatting and the pregenerator. |
 | `horizon-voice` | Standalone UDP voice service, Opus codec and jitter buffer. |
-| `horizon-bench` | Phase 0-6 benchmark harness. |
+| `horizon-redstone` | Deduped update queue, union-find wire networks and reference/fast engines. |
+| `horizon-bench` | Phase 0-6 + Feature A benchmark harness. |
 
 `data/horizon_world_rules.toml` is the shipped default config. Parsing is strict
 (`deny_unknown_fields`) and values that would break vanilla parity (signal cap
@@ -65,6 +66,7 @@ cargo run --release -p horizon-bench -- customitems
 cargo run --release -p horizon-bench -- automation
 cargo run --release -p horizon-bench -- ops
 cargo run --release -p horizon-bench -- voice
+cargo run --release -p horizon-bench -- redstone
 ```
 
 The crash test spawns `save_probe`, saves a 500-container region in a loop,
@@ -116,4 +118,9 @@ proximity+group routing, session expiry, 20-speaker routing latency, jitter
 reordering, Opus encode/decode, config validation and a real subprocess UDP
 handshake.
 
-See `bench-phase0.txt` … `bench-phase6.txt` for the benchmark output.
+Feature A adds 15 tests across `horizon-redstone`: queue dedupe/order/depth/
+budget/boundary, six 10,000-tick parity scenarios, and the 3x step-cost
+assertions for clock, instant wire and 1,024 observers.
+
+See `bench-phase0.txt` … `bench-phase6.txt` and `bench-feature-a.txt` for the
+benchmark output.

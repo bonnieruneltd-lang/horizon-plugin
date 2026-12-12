@@ -114,6 +114,7 @@ dependencies = [
  "horizon-permissions",
  "horizon-persistence",
  "horizon-progression",
+ "horizon-redstone",
  "horizon-region",
  "horizon-storage",
  "horizon-text",
@@ -224,6 +225,14 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "horizon-redstone"
+version = "0.1.0"
+dependencies = [
+ "horizon-core",
  "thiserror",
 ]
 
