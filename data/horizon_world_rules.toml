@@ -252,10 +252,41 @@ ability = "emote"
 power = 0
 radius = 0
 
-[phase4]
-gui_spawners = false
-auto_mines = false
-storage_networks = false
+[phase4.gui_spawners]
+enabled = false
+default_tier = "basic"
+buffer_capacity = 576
+
+[phase4.gui_spawners.tiers.basic]
+interval_ticks = 200
+items_per_cycle = 1
+xp_per_cycle = 0
+max_buffer = 576
+item = "minecraft:iron_ingot"
+redstone_mode = "ignore"
+
+[phase4.gui_spawners.tiers.advanced]
+interval_ticks = 100
+items_per_cycle = 2
+xp_per_cycle = 1
+max_buffer = 1152
+item = "minecraft:diamond"
+redstone_mode = "powered"
+
+[phase4.auto_mines]
+enabled = false
+default_interval_ticks = 200
+max_blocks_per_cycle = 8
+permission = "horizon.automine"
+
+[phase4.storage_networks]
+enabled = false
+chest_slots = 27
+max_stack = 64
+terminal_permission = "horizon.storage.terminal"
+sorting_enabled = true
+misc_fallback = true
+max_chests_per_network = 4096
 
 [phase5]
 ore_obfuscation = false

@@ -13,6 +13,7 @@ members = [
     "crates/horizon-gameplay",
     "crates/horizon-progression",
     "crates/horizon-customitems",
+    "crates/horizon-automation",
     "crates/horizon-bench",
 ]
 
@@ -36,6 +37,7 @@ horizon-storage = { path = "crates/horizon-storage" }
 horizon-gameplay = { path = "crates/horizon-gameplay" }
 horizon-progression = { path = "crates/horizon-progression" }
 horizon-customitems = { path = "crates/horizon-customitems" }
+horizon-automation = { path = "crates/horizon-automation" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

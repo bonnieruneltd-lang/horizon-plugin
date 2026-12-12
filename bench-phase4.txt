@@ -1,0 +1,7 @@
+Horizon phase 4 benchmarks
+
+network link   :     0.76 us/chest (1,000 chests)
+network insert :    0.029 ms/insert,    34.15 k inserts/s (1,000 chests)
+terminal       :     0.29 ms for 100000 items
+spawner        :    68.18 M cycles/s
+auto-mine      :     2.84 us/cycle, 512 blocks mined

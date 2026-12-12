@@ -314,9 +314,58 @@ pub struct CustomItemSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Phase4 {
-    pub gui_spawners: bool,
-    pub auto_mines: bool,
-    pub storage_networks: bool,
+    pub gui_spawners: GuiSpawnerSettings,
+    pub auto_mines: AutoMineSettings,
+    pub storage_networks: StorageNetworkSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuiSpawnerSettings {
+    pub enabled: bool,
+    pub default_tier: String,
+    pub buffer_capacity: u32,
+    pub tiers: BTreeMap<String, SpawnerTierSettings>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RedstoneMode {
+    Ignore,
+    Powered,
+    Unpowered,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpawnerTierSettings {
+    pub interval_ticks: u32,
+    pub items_per_cycle: u32,
+    pub xp_per_cycle: u32,
+    pub max_buffer: u32,
+    pub item: String,
+    pub redstone_mode: RedstoneMode,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AutoMineSettings {
+    pub enabled: bool,
+    pub default_interval_ticks: u32,
+    pub max_blocks_per_cycle: u32,
+    pub permission: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StorageNetworkSettings {
+    pub enabled: bool,
+    pub chest_slots: usize,
+    pub max_stack: u32,
+    pub terminal_permission: String,
+    pub sorting_enabled: bool,
+    pub misc_fallback: bool,
+    pub max_chests_per_network: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -631,6 +680,45 @@ impl WorldRules {
                     "phase3.custom_items.definitions.{name} is invalid"
                 )));
             }
+        }
+        let spawners = &self.phase4.gui_spawners;
+        if spawners.buffer_capacity == 0 || spawners.tiers.is_empty() {
+            return Err(ConfigError::Invalid(
+                "phase4.gui_spawners needs buffer_capacity and tiers".into(),
+            ));
+        }
+        if !spawners.tiers.contains_key(&spawners.default_tier) {
+            return Err(ConfigError::Invalid(
+                "phase4.gui_spawners.default_tier must exist in tiers".into(),
+            ));
+        }
+        for (name, tier) in &spawners.tiers {
+            if tier.interval_ticks == 0
+                || tier.items_per_cycle == 0
+                || tier.max_buffer == 0
+                || tier.item.is_empty()
+            {
+                return Err(ConfigError::Invalid(format!(
+                    "phase4.gui_spawners.tiers.{name} is invalid"
+                )));
+            }
+        }
+        if self.phase4.auto_mines.default_interval_ticks == 0
+            || self.phase4.auto_mines.max_blocks_per_cycle == 0
+        {
+            return Err(ConfigError::Invalid(
+                "phase4.auto_mines interval and blocks_per_cycle must be > 0".into(),
+            ));
+        }
+        let storage = &self.phase4.storage_networks;
+        if storage.chest_slots == 0
+            || storage.max_stack == 0
+            || storage.max_stack > 127
+            || storage.max_chests_per_network == 0
+        {
+            return Err(ConfigError::Invalid(
+                "phase4.storage_networks slot/stack/chest limits are invalid".into(),
+            ));
         }
         Ok(())
     }
