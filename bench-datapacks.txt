@@ -1,0 +1,7 @@
+Horizon datapack benchmarks
+
+pack load      :    69.15 ms (1001 functions, 1000 loot tables, 200 advancements, 100 density, 100 noise)
+functions      :     1.97 M commands/s (1000000 commands)
+loot rolls     :    13.17 M rolls/s
+advancements   :     5.69 M triggers/s
+EXIT:0

@@ -12,6 +12,10 @@ use horizon_blockentity::{BlockEntity, BlockEntityKind, ItemStack};
 use horizon_core::config::ItemActivator;
 use horizon_core::{BlockPos, Direction, RegionId};
 use horizon_customitems::{sha1_hex, AbilitySink, CustomItemEngine, ResourcePackBuilder};
+use horizon_datapack::{
+    Advancement, AdvancementManager, CommandSink, Datapack, FunctionRuntime, LootRng, LootTable,
+    ResourceLocation, RollContext,
+};
 use horizon_economy::Ledger;
 use horizon_gameplay::{
     fell_tree, mount_speed_percent, plan_leaf_decay, roll_player_head, vein_mine, DroppedStack,
@@ -95,6 +99,11 @@ fn main() {
         bench_redstone();
         return;
     }
+    if std::env::args().any(|argument| argument == "datapacks") {
+        println!("Horizon datapack benchmarks\n");
+        bench_datapacks();
+        return;
+    }
     println!("Horizon phase 0 benchmarks\n");
 
     bench_nbt();
@@ -112,6 +121,7 @@ fn main() {
     bench_ops();
     bench_voice();
     bench_redstone();
+    bench_datapacks();
 }
 
 fn bench_nbt() {
@@ -1504,4 +1514,143 @@ fn bench_redstone() {
     redstone_workload("1024 observers", &observers, 200, |engine, tick| {
         engine.set_block(BlockPos::new(0, 60, -1), Block::lever(tick % 2 == 0));
     });
+}
+
+struct DatapackSink {
+    count: u64,
+}
+
+impl CommandSink for DatapackSink {
+    fn execute(&mut self, _command: &str) -> Result<(), String> {
+        self.count += 1;
+        Ok(())
+    }
+}
+
+fn bench_datapacks() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let pack_dir = root.path().join("bench_pack");
+    std::fs::create_dir_all(pack_dir.join("data/demo/functions")).unwrap();
+    std::fs::write(
+        pack_dir.join("pack.mcmeta"),
+        br#"{"pack":{"pack_format":15,"description":"Bench"}}"#,
+    )
+    .unwrap();
+
+    let functions = 1_000;
+    let mut main = String::new();
+    for index in 0..functions {
+        std::fs::write(
+            pack_dir.join(format!("data/demo/functions/f{index}.mcfunction")),
+            format!("say f{index}\n"),
+        )
+        .unwrap();
+        main.push_str(&format!("function demo:f{index}\n"));
+    }
+    std::fs::write(pack_dir.join("data/demo/functions/main.mcfunction"), main).unwrap();
+    std::fs::create_dir_all(pack_dir.join("data/demo/tags/functions")).unwrap();
+    std::fs::write(
+        pack_dir.join("data/demo/tags/functions/tick.json"),
+        br#"{"values":["demo:f0","demo:f1"]}"#,
+    )
+    .unwrap();
+
+    std::fs::create_dir_all(pack_dir.join("data/demo/loot_tables/chests")).unwrap();
+    let loot_json = br#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:emerald","functions":[{"function":"minecraft:set_count","count":1}]}]}]}"#;
+    for index in 0..1_000 {
+        std::fs::write(
+            pack_dir.join(format!("data/demo/loot_tables/chests/t{index}.json")),
+            loot_json,
+        )
+        .unwrap();
+    }
+    std::fs::create_dir_all(pack_dir.join("data/demo/advancements/story")).unwrap();
+    let advancement_json = br#"{"criteria":{"a":{"trigger":"minecraft:impossible"}}}"#;
+    for index in 0..200 {
+        std::fs::write(
+            pack_dir.join(format!("data/demo/advancements/story/a{index}.json")),
+            advancement_json,
+        )
+        .unwrap();
+    }
+    std::fs::create_dir_all(pack_dir.join("data/demo/worldgen/density_function")).unwrap();
+    std::fs::create_dir_all(pack_dir.join("data/demo/worldgen/noise_settings")).unwrap();
+    for index in 0..100 {
+        std::fs::write(
+            pack_dir.join(format!("data/demo/worldgen/density_function/d{index}.json")),
+            br#"{"type":"minecraft:noise","noise":"minecraft:overworld"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            pack_dir.join(format!("data/demo/worldgen/noise_settings/n{index}.json")),
+            br#"{"noise":{"min_y":-64,"height":384},"default_block":{"Name":"minecraft:stone"},"default_fluid":{"Name":"minecraft:water"}}"#,
+        )
+        .unwrap();
+    }
+
+    let start = Instant::now();
+    let pack = Datapack::load_directory(&pack_dir).unwrap();
+    let load = start.elapsed();
+    println!(
+        "pack load      : {:>8.2} ms ({} functions, {} loot tables, {} advancements, {} density, {} noise)",
+        load.as_secs_f64() * 1e3,
+        pack.functions.len(),
+        pack.loot_tables.len(),
+        pack.advancements.len(),
+        pack.density_functions.len(),
+        pack.noise_settings.len()
+    );
+
+    let runtime = FunctionRuntime::new(&pack.functions, &pack.function_tags);
+    let mut sink = DatapackSink { count: 0 };
+    let runs = 1_000u32;
+    let start = Instant::now();
+    for _ in 0..runs {
+        runtime
+            .run(
+                &ResourceLocation::parse("demo:main").unwrap(),
+                None,
+                &mut sink,
+            )
+            .unwrap();
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "functions      : {:>8.2} M commands/s ({} commands)",
+        sink.count as f64 / elapsed.as_secs_f64() / 1e6,
+        sink.count
+    );
+
+    let table = LootTable::parse(
+        ResourceLocation::parse("demo:bench").unwrap(),
+        &serde_json::from_slice(loot_json).unwrap(),
+    )
+    .unwrap();
+    let mut rng = LootRng::new(1);
+    let rolls = 1_000_000u32;
+    let start = Instant::now();
+    for _ in 0..rolls {
+        black_box(table.roll(&RollContext::default(), &mut rng).len());
+    }
+    println!(
+        "loot rolls     : {:>8.2} M rolls/s",
+        f64::from(rolls) / start.elapsed().as_secs_f64() / 1e6
+    );
+
+    let advancement = Advancement::parse(
+        ResourceLocation::parse("demo:bench_adv").unwrap(),
+        &serde_json::from_slice(advancement_json).unwrap(),
+    )
+    .unwrap();
+    let id = advancement.id.clone();
+    let mut manager = AdvancementManager::new([(id.clone(), advancement)].into_iter().collect());
+    let triggers = 1_000_000u32;
+    let start = Instant::now();
+    for _ in 0..triggers {
+        manager.trigger("alice", &id, "a").unwrap();
+    }
+    println!(
+        "advancements   : {:>8.2} M triggers/s",
+        f64::from(triggers) / start.elapsed().as_secs_f64() / 1e6
+    );
 }

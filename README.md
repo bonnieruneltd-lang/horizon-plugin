@@ -8,8 +8,9 @@ play-testing.
 This repository currently contains **Phase 0 - Foundation**, **Milestone 1 -
 Pushable storage**, **Phase 1 - Small gameplay**, **Phase 2 - Teleport +
 progression**, **Phase 3 - Custom-item engine**, **Phase 4 - Automation**,
-**Phase 5 - Ops/security**, **Phase 6 - Voice** and **Feature A - Faster
-redstone**. Datapack-native content remains specified but not implemented.
+**Phase 5 - Ops/security**, **Phase 6 - Voice**, **Feature A - Faster
+redstone** and **Datapacks**. All specified items are implemented; later
+native content can be layered on these foundations.
 
 ## Layout
 
@@ -31,7 +32,8 @@ redstone**. Datapack-native content remains specified but not implemented.
 | `horizon-ops` | Ore obfuscation, combat tags, chat formatting and the pregenerator. |
 | `horizon-voice` | Standalone UDP voice service, Opus codec and jitter buffer. |
 | `horizon-redstone` | Deduped update queue, union-find wire networks and reference/fast engines. |
-| `horizon-bench` | Phase 0-6 + Feature A benchmark harness. |
+| `horizon-datapack` | Folder/zip packs, functions/tags/macros, loot, advancements and worldgen. |
+| `horizon-bench` | Phase 0-6 + Feature A + datapack benchmark harness. |
 
 `data/horizon_world_rules.toml` is the shipped default config. Parsing is strict
 (`deny_unknown_fields`) and values that would break vanilla parity (signal cap
@@ -67,6 +69,7 @@ cargo run --release -p horizon-bench -- automation
 cargo run --release -p horizon-bench -- ops
 cargo run --release -p horizon-bench -- voice
 cargo run --release -p horizon-bench -- redstone
+cargo run --release -p horizon-bench -- datapacks
 ```
 
 The crash test spawns `save_probe`, saves a 500-container region in a loop,
@@ -122,5 +125,9 @@ Feature A adds 15 tests across `horizon-redstone`: queue dedupe/order/depth/
 budget/boundary, six 10,000-tick parity scenarios, and the 3x step-cost
 assertions for clock, instant wire and 1,024 observers.
 
-See `bench-phase0.txt` … `bench-phase6.txt` and `bench-feature-a.txt` for the
-benchmark output.
+Datapacks add 23 tests across `horizon-datapack`: folder/deflated-zip loading,
+functions/tags/macros, loot tables, advancements, worldgen, format/corruption
+errors, overrides and the four pack-shaped fixtures.
+
+See `bench-phase0.txt` … `bench-phase6.txt`, `bench-feature-a.txt` and
+`bench-datapacks.txt` for the benchmark output.
