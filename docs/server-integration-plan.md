@@ -1,0 +1,170 @@
+# Server integration plan
+
+## Decision
+
+The remaining work is delegated to a dedicated **server integrator** agent,
+with the **UI developer** owning presentation, a **bug tester** gating
+correctness, and a **feature implementer** handling post-roadmap features.
+Playbooks are in `AGENTS.md` and `agents/`. This is a multi-phase project; do
+not pretend a library milestone is an end-to-end server.
+
+## Baseline
+
+All roadmap engines are merged and green: 286 workspace tests, clippy/fmt
+clean, benchmarks committed. They operate on explicit worlds/traits and need
+live adapters for protocol, chunks, players, commands and packets.
+
+## Target architecture
+
+```
+horizon-server (binary)
+├── net        packet framing, VarInt, states, compression, keep-alive
+├── world      block registry, chunk sections, block entities, inventory
+├── region     region tick loop over horizon-region, save timer
+├── adapters   PistonWorld, redstone world, gameplay world, teleport world,
+│              automation world, datapack CommandSink
+├── ui         menus/window packets, chat/tab/scoreboard, resource-pack offer
+└── ops        anti-xray in the real chunk encoder, pregenerator, combat/chat
+```
+
+No global mutable world state; each region owns its queue. Adapters call the
+tested libraries; parity semantics are not rewritten.
+
+## Milestones
+
+### I0 — Server skeleton
+
+- `horizon-server` binary, config load, tokio runtime, region scheduler set,
+  graceful shutdown.
+- Status ping (handshake + status JSON) and protocol codec primitives.
+- Acceptance: `cargo run -p horizon-server -- --config …` serves a valid status
+  response; packet codec golden tests; fmt/clippy/test clean.
+
+### I1 — Packet state machine
+
+- Handshake/status/login/play states, compression, keep-alive, disconnect.
+- Bounds and error handling for malformed VarInts/packets.
+- Acceptance: protocol fuzz corpus, no panic/OOM, golden byte traces.
+
+### I2 — World + chunk streaming
+
+- Block registry, 16³ palette sections, chunk load/unload, block entities.
+- Player join/leave, chunk view streaming, basic movement.
+- Acceptance: vanilla 1.20.1 client connects, sees a deterministic test chunk,
+  disconnect is clean; chunk unload/reload byte-stable.
+
+### I3 — Inventory, containers and saves
+
+- Player inventory, container open/save, container block-entity adapters.
+- Wire `horizon-persistence` with per-region dirty tracking and save timer.
+- Acceptance: item byte-identity through inventory/container/save/restart;
+  kill -9 server test.
+
+### I4 — Commands and permissions
+
+- Command tree/dispatcher, permission checks through `horizon-permissions`,
+  `/help`, `/tp`, `/say`, plus datapack `CommandSink`.
+- Acceptance: permission matrix through the server; function command execution;
+  no command bypass.
+
+### I5 — Feature adapters
+
+- Storage `PistonWorld`/region locks, redstone chunk world, gameplay world,
+  teleport service, economy/job event hooks, automation worlds.
+- Acceptance: existing section 2.6/parity/feature tests rerun through live
+  adapters; two-region isolation; deferred teleports do not block ticks.
+
+### I6 — UI surfaces
+
+- Menus/window items/click handling, chat/tab/scoreboard, resource-pack offer
+  and download, spawner/terminal views, custom-item overrides.
+- Acceptance: packet golden tests, click-desync and duplication tests,
+  vanilla-client pack application without restart.
+
+### I7 — Ops and worldgen
+
+- Anti-xray in the real chunk encoder (cave/light parity, no world mutation),
+  pregenerator over real chunk generation, combat tagging/chat formatting.
+- Acceptance: byte-level chunk parity for the six test scenes; pregenerator
+  tick fairness; combat logout penalty end-to-end.
+
+### I8 — Automation and voice integration
+
+- Spawner GUI/terminal, auto-mine world + output routing, storage network
+  terminal access; voice offer/handshake metadata and client-mod documentation.
+- Acceptance: automation tests through the live world; voice process independent
+  of tick, 20-speaker latency; no item duplication.
+
+### I9 — Datapack execution
+
+- Full command subset needed by the four packs, loot integration, advancement
+  triggers, density/noise evaluation for worldgen.
+- Acceptance: four pack fixtures run end-to-end; unsupported syntax reported
+  without breaking join; restart-safe.
+
+### I10 — Soak, security and rollout
+
+- 24h soak with players, region hops, saves, kill -9 injections.
+- Packet fuzz, datapack zip-bomb/traversal, permission bypass, rate limits.
+- Enable flags one at a time behind end-to-end tests, in this order: foundation
+  services (already on), storage, gameplay rules, teleport/jobs, automation,
+  custom items, redstone, ops, datapacks-command, voice.
+- Acceptance: no S1/S2 bugs, tick budget benchmarks, restart matrix, runbook.
+
+## Parallel tracks
+
+| Track | Can start at | Notes |
+| --- | --- | --- |
+| UI packet/view models | I1 | Golden packet codecs and view snapshots before world wiring. |
+| Bug harness/fuzzing | now | NBT, containers, economy, scheduler, datapack zip, voice packets. |
+| World/chunk | I0 | Integrator only; UI consumes world APIs. |
+| Feature implementation | I5 | New features wait for live adapters and a feature flag rollout. |
+| Voice client-mod docs | I8 | Standalone process already complete. |
+
+## File ownership
+
+- Integrator: `crates/horizon-server/**`, `Cargo.toml` server entry, world/chunk
+  modules, command tree, server config defaults.
+- UI: `crates/horizon-text/**`, menu/packet presentation modules, resource-pack
+  offer/UI, view models.
+- Bug tester: `crates/*/tests/**`, root `tests/**`, fuzz harnesses; bug reports.
+- Feature implementer: new feature crate/module + its tests/docs/bench entry.
+
+Cross-ownership changes are split into a library API PR + an adapter PR.
+
+## Definition of done (“all plugins”)
+
+A vanilla 1.20.1 client can join a running server and exercise every feature:
+containers and pistons, gameplay rules, homes/warps/TPA/jobs, custom items and
+resource pack, spawners/auto-mines/network terminal, ore obfuscation/combat/chat/
+pregeneration, voice, and the four datapacks — with:
+- no item loss or duplication under concurrency and restart;
+- region isolation with no deadlocks;
+- kill -9 safety;
+- permission enforcement;
+- four pack fixtures loading and executing;
+- benchmark numbers meeting or beating the library baselines.
+
+## Risks
+
+- Protocol/world implementation dwarfs the library work; split PRs by I-milestone.
+- Chunk streaming and palette encoding are correctness-critical; golden traces.
+- Region adapters can accidentally hold locks across awaits; enforced review.
+- Datapack commands are a large surface; implement only what the four packs use
+  first, warn otherwise.
+- Vanilla-client testing needs a headless/client harness; UI golden tests and a
+  manual smoke checklist must both pass.
+
+## First ten tasks
+
+1. `horizon-server` skeleton + status ping (I0).
+2. Packet codec + fuzz tests (I1).
+3. Login/play join and test chunk (I2).
+4. Block registry/palette codec golden tests (I2).
+5. Inventory + container open/save adapter (I3).
+6. Save timer/kill -9 server test (I3).
+7. Command dispatcher + permission checks (I4).
+8. Storage/redstone adapters with region locks (I5).
+9. UI window/click contract + desync tests (I6).
+10. Anti-xray in real chunk encoder + pregenerator fairness (I7).
+

@@ -29,6 +29,12 @@ wired; the library behaviour is complete and parity-tested independently.
 
 ## Integration boundaries
 
+Server integration is delegated to the playbooks in `AGENTS.md`
+(`agents/server-integrator.md`, `agents/ui-developer.md`,
+`agents/bug-tester.md`, `agents/feature-implementer.md`) with the milestone plan
+in `docs/server-integration-plan.md`. The remaining work is the live protocol/
+world/chunk/command/packet layer, not the feature engines.
+
 - `horizon-storage` and `horizon-redstone` operate on explicit world traits
   (`PistonWorld`, `ChunkWorld`/`BTreeMap` world); a chunk/world adapter is the
   remaining server wiring.
