@@ -3,7 +3,8 @@
 | Field | Value |
 | --- | --- |
 | Brief | `<role>` — `<one-line outcome>` |
-| Owner (template + every brief) | persona architect (`agents/persona-architect.md`) |
+| Template owner | persona architect (`agents/persona-architect.md`) |
+| Brief author | the role that owns the work |
 | Technical approval | lead developer (`agents/lead-dev.md`) |
 | Version / date | 1.0 / 2026-12-12 |
 
