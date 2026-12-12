@@ -6,10 +6,10 @@ loading: behaviour is clean-room reimplemented from documented behaviour and
 play-testing.
 
 This repository currently contains **Phase 0 - Foundation**, **Milestone 1 -
-Pushable storage** and **Phase 1 - Small gameplay**. Later phases, including the
-faster-redstone engine, are specified in `docs/HORIZON-REDSTONE-STORAGE.md` and
-tracked in `HORIZON-PORT.md` but remain disabled behind config flags until their
-acceptance suites pass.
+Pushable storage**, **Phase 1 - Small gameplay** and **Phase 2 - Teleport +
+progression**. Later phases, including the faster-redstone engine, are specified
+in `docs/HORIZON-REDSTONE-STORAGE.md` and tracked in `HORIZON-PORT.md` but
+remain disabled behind config flags until their acceptance suites pass.
 
 ## Layout
 
@@ -25,7 +25,8 @@ acceptance suites pass.
 | `horizon-region` | Per-region FIFO/priority queues, deterministic ticks, backpressure, ordered locks. |
 | `horizon-storage` | Pushable-storage snapshots and the piston move pipeline (section 2). |
 | `horizon-gameplay` | Leaf decay, vein miner, tree felling, player heads, road speed and item stacking. |
-| `horizon-bench` | Phase 0, milestone 1 and phase 1 benchmark harness. |
+| `horizon-progression` | Homes, warps, TPA, jobs/levels/prestige and atomic cross-server data. |
+| `horizon-bench` | Phase 0-2 benchmark harness. |
 
 `data/horizon_world_rules.toml` is the shipped default config. Parsing is strict
 (`deny_unknown_fields`) and values that would break vanilla parity (signal cap
@@ -55,6 +56,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo run --release -p horizon-bench
 cargo run --release -p horizon-bench -- storage
 cargo run --release -p horizon-bench -- gameplay
+cargo run --release -p horizon-bench -- progression
 ```
 
 The crash test spawns `save_probe`, saves a 500-container region in a loop,
@@ -81,5 +83,10 @@ integration path per feature, strict config validation, hopper pickup merging,
 and a two-region isolation suite that also runs two regions on separate
 threads.
 
-See `bench-phase0.txt`, `bench-milestone1.txt` and `bench-phase1.txt` for the
-benchmark output.
+Phase 2 adds 31 tests across `horizon-progression`: warmups/cooldowns,
+scheduler-backed cross-region teleports without deadlock, homes/warps/TPA rules,
+job leveling/prestige/idempotent payouts, atomic persistence reloads and a
+two-region isolation suite.
+
+See `bench-phase0.txt`, `bench-milestone1.txt`, `bench-phase1.txt` and
+`bench-phase2.txt` for the benchmark output.

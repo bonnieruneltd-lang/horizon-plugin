@@ -14,6 +14,10 @@ use horizon_gameplay::{
 use horizon_nbt::NbtTag;
 use horizon_permissions::{Group, PermissionNode, PermissionStore, User};
 use horizon_persistence::{atomic_write, RegionStore, Snapshot};
+use horizon_progression::{
+    HomeService, JobKind, JobService, Location, ProgressionData, ProgressionStore, TeleportReason,
+    TeleportService, TestTeleportWorld, TpaService, WarpService,
+};
 use horizon_region::{Scheduler, TaskPriority};
 use horizon_storage::{piston_move, MemoryWorld, PistonMoveRequest, PistonRules, PistonWorld};
 use std::hint::black_box;
@@ -49,6 +53,11 @@ fn main() {
         bench_gameplay();
         return;
     }
+    if std::env::args().any(|argument| argument == "progression") {
+        println!("Horizon phase 2 benchmarks\n");
+        bench_progression();
+        return;
+    }
     println!("Horizon phase 0 benchmarks\n");
 
     bench_nbt();
@@ -60,6 +69,7 @@ fn main() {
     bench_text();
     bench_pushable_storage();
     bench_gameplay();
+    bench_progression();
 }
 
 fn bench_nbt() {
@@ -654,4 +664,233 @@ fn bench_gameplay() {
     bench_heads();
     bench_roads();
     bench_stacking();
+}
+
+fn progression_loc(x: i32) -> Location {
+    Location::new("minecraft:overworld", BlockPos::new(x, 64, 0))
+}
+
+fn progression_world() -> TestTeleportWorld {
+    let mut world = TestTeleportWorld::default();
+    world.load_region(RegionId(0));
+    world.load_region(RegionId(1));
+    world.set_player("alice", progression_loc(0));
+    world.set_player("bob", progression_loc(512));
+    world
+}
+
+fn bench_homes() {
+    let mut homes = HomeService::new();
+    let iterations = 1_000_000u32;
+    let start = Instant::now();
+    for _ in 0..iterations {
+        homes
+            .set_home("alice", "base", progression_loc(0), 1)
+            .unwrap();
+        black_box(homes.get_home("alice", "base").is_some());
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "homes          : {:>8.2} M set+get/s",
+        f64::from(iterations) / elapsed.as_secs_f64() / 1e6
+    );
+}
+
+fn bench_teleports() {
+    let mut world = progression_world();
+    let mut service = TeleportService::new();
+    let iterations = 1_000_000u32;
+    let mut cfg = horizon_core::WorldRules::shipped().unwrap().phase2.homes;
+    cfg.enabled = true;
+    cfg.warmup_ticks = 0;
+    cfg.cooldown_ticks = 0;
+    let start = Instant::now();
+    for index in 0..iterations {
+        let destination = progression_loc(if index % 2 == 0 { 100 } else { 0 });
+        let request = service
+            .request(&world, "alice", destination, 0, 0, TeleportReason::Home)
+            .unwrap();
+        service.complete(&mut world, &request, RegionId(0)).unwrap();
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "teleports      : {:>8.2} M request+complete/s (same region)",
+        f64::from(iterations) / elapsed.as_secs_f64() / 1e6
+    );
+
+    let cross_iterations = 100_000u32;
+    let start = Instant::now();
+    for _ in 0..cross_iterations {
+        world.set_player("alice", progression_loc(0));
+        let request = service
+            .request(
+                &world,
+                "alice",
+                progression_loc(512),
+                0,
+                0,
+                TeleportReason::Warp,
+            )
+            .unwrap();
+        service.complete(&mut world, &request, RegionId(1)).unwrap();
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "teleports      : {:>8.2} M request+complete/s (cross region)",
+        f64::from(cross_iterations) / elapsed.as_secs_f64() / 1e6
+    );
+}
+
+fn bench_warps() {
+    let world = progression_world();
+    let mut warps = WarpService::new();
+    warps
+        .set_warp("spawn", progression_loc(100), None, None)
+        .unwrap();
+    let mut service = TeleportService::new();
+    let grants: std::collections::BTreeSet<String> =
+        ["horizon.warps".to_string()].into_iter().collect();
+    let mut cfg = horizon_core::WorldRules::shipped().unwrap().phase2.warps;
+    cfg.enabled = true;
+    cfg.warmup_ticks = 0;
+    cfg.cooldown_ticks = 0;
+    let iterations = 1_000_000u32;
+    let start = Instant::now();
+    for _ in 0..iterations {
+        warps
+            .request_warp(&world, &mut service, "alice", &grants, "spawn", &cfg)
+            .unwrap();
+        service.cancel("alice");
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "warps          : {:>8.2} M permission-checked requests/s",
+        f64::from(iterations) / elapsed.as_secs_f64() / 1e6
+    );
+}
+
+fn bench_tpa() {
+    let mut world = progression_world();
+    let mut tpa = TpaService::new();
+    let grants: std::collections::BTreeSet<String> =
+        ["horizon.tpa".to_string()].into_iter().collect();
+    let mut cfg = horizon_core::WorldRules::shipped().unwrap().phase2.tpa;
+    cfg.enabled = true;
+    cfg.warmup_ticks = 0;
+    cfg.cooldown_ticks = 0;
+    cfg.request_timeout_ticks = 1_000_000;
+    let mut teleports = TeleportService::new();
+    let iterations = 100_000u32;
+    let start = Instant::now();
+    for _ in 0..iterations {
+        let request = tpa.request(&world, "alice", "bob", &grants, &cfg).unwrap();
+        tpa.accept(request.id, "bob", &mut world, &mut teleports, &cfg)
+            .unwrap();
+        teleports.cancel("alice");
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "tpa            : {:>8.2} M request+accept/s",
+        f64::from(iterations) / elapsed.as_secs_f64() / 1e6
+    );
+}
+
+fn bench_jobs() {
+    let ledger = Ledger::in_memory();
+    ledger.deposit("seed", "alice", 1_000_000_000).unwrap();
+    let mut service = JobService::new();
+    let mut cfg = horizon_core::WorldRules::shipped().unwrap().phase2.jobs;
+    cfg.enabled = true;
+    cfg.max_prestige = 0;
+    cfg.event_history = 200_000;
+    let iterations = 100_000u32;
+    let start = Instant::now();
+    for index in 0..iterations {
+        service
+            .award(
+                &ledger,
+                "alice",
+                JobKind::Mining,
+                1,
+                &format!("bench-{index}"),
+                &cfg,
+            )
+            .unwrap();
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "jobs           : {:>8.2} M fresh awards/s (xp+money+ledger)",
+        f64::from(iterations) / elapsed.as_secs_f64() / 1e6
+    );
+
+    let retries = 1_000_000u32;
+    let start = Instant::now();
+    for _ in 0..retries {
+        let award = service
+            .award(&ledger, "alice", JobKind::Mining, 1, "bench-0", &cfg)
+            .unwrap();
+        debug_assert!(award.duplicate);
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "jobs           : {:>8.2} M idempotent retries/s",
+        f64::from(retries) / elapsed.as_secs_f64() / 1e6
+    );
+}
+
+fn bench_progression_store() {
+    let mut homes = HomeService::new();
+    for index in 0..1_000 {
+        homes
+            .set_home(
+                &format!("player-{index}"),
+                "base",
+                progression_loc(index),
+                1,
+            )
+            .unwrap();
+    }
+    let warps = WarpService::new();
+    let jobs = JobService::new();
+    let data = ProgressionData::from_services(&homes, &warps, &jobs);
+
+    let iterations = 100;
+    let start = Instant::now();
+    let mut bytes = 0usize;
+    for _ in 0..iterations {
+        let encoded = serde_json::to_vec(&data).unwrap();
+        black_box(encoded.len());
+        bytes += encoded.len();
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "store (json)   : {:>8.2} ms/encode, {:>8.1} MiB/s ({:.1} KiB)",
+        elapsed.as_secs_f64() * 1e3 / f64::from(iterations),
+        bytes as f64 / elapsed.as_secs_f64() / (1024.0 * 1024.0),
+        bytes as f64 / f64::from(iterations) / 1024.0
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = ProgressionStore::open(dir.path().join("progression.json")).unwrap();
+    let mut store = store;
+    store.replace(data);
+    let writes = 20;
+    let start = Instant::now();
+    for _ in 0..writes {
+        store.save().unwrap();
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "store (atomic) : {:>8.2} ms/write (temp+fsync+rename)",
+        elapsed.as_secs_f64() * 1e3 / f64::from(writes)
+    );
+}
+
+fn bench_progression() {
+    bench_homes();
+    bench_teleports();
+    bench_warps();
+    bench_tpa();
+    bench_jobs();
+    bench_progression_store();
 }

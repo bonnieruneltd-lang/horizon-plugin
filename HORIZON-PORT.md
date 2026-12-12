@@ -51,12 +51,18 @@ documented config keys, and a two-region isolation test. Implementation:
 `crates/horizon-gameplay`, config reference `docs/phase-1.md`. Shipped flags
 remain `false` for controlled rollout.
 
-## Phase 2 - Teleport + progression `[ ]`
+## Phase 2 - Teleport + progression `[x]`
 
 Homes, warps, `/tpa` with warmup/cooldown/cancel-on-move, cross-server-ready
 persistence; job XP/money for mining, woodcutting, fishing, building; levels,
 prestige, economy hooks. Teleport must not deadlock a region tick; job payout
 must be idempotent (Phase 0 transaction ids).
+
+Implementation: `crates/horizon-progression`, config reference
+`docs/phase-2.md`. `request` never mutates the world; `complete` runs on the
+target region's tick with cross-region work posted to that region. Job payouts
+are idempotent by event id and use Phase 0 ledger transaction ids. Shipped flags
+remain `false` for rollout.
 
 ## Phase 3 - Custom-item engine `[ ]`
 

@@ -24,10 +24,10 @@ fn gameplay_flags_default_off_until_accepted() {
     assert!(!rules.phase1.player_heads.enabled);
     assert!(!rules.phase1.road_speed.enabled);
     assert!(!rules.phase1.item_stacking.enabled);
-    assert!(!rules.phase2.homes);
-    assert!(!rules.phase2.warps);
-    assert!(!rules.phase2.tpa);
-    assert!(!rules.phase2.jobs);
+    assert!(!rules.phase2.homes.enabled);
+    assert!(!rules.phase2.warps.enabled);
+    assert!(!rules.phase2.tpa.enabled);
+    assert!(!rules.phase2.jobs.enabled);
     assert!(!rules.phase3.resource_pack);
     assert!(!rules.phase3.custom_items);
     assert!(!rules.phase4.gui_spawners);

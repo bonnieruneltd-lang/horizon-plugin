@@ -165,10 +165,65 @@ pub struct ItemStackingSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Phase2 {
-    pub homes: bool,
-    pub warps: bool,
-    pub tpa: bool,
-    pub jobs: bool,
+    pub homes: HomesSettings,
+    pub warps: WarpsSettings,
+    pub tpa: TpaSettings,
+    pub jobs: JobsSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HomesSettings {
+    pub enabled: bool,
+    pub max_homes: usize,
+    pub warmup_ticks: u64,
+    pub cooldown_ticks: u64,
+    pub default_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WarpsSettings {
+    pub enabled: bool,
+    pub warmup_ticks: u64,
+    pub cooldown_ticks: u64,
+    pub permission: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TpaSettings {
+    pub enabled: bool,
+    pub warmup_ticks: u64,
+    pub cooldown_ticks: u64,
+    pub request_timeout_ticks: u64,
+    pub permission: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobsSettings {
+    pub enabled: bool,
+    pub max_level: u32,
+    pub base_level_xp: u64,
+    pub level_growth_percent: u32,
+    pub max_prestige: u32,
+    pub prestige_xp_required: u64,
+    pub xp_multiplier_percent_per_prestige: u32,
+    pub money_multiplier_percent_per_prestige: u32,
+    /// Number of payout event ids retained per player/job for idempotent retry.
+    pub event_history: usize,
+    pub mining: JobRates,
+    pub woodcutting: JobRates,
+    pub fishing: JobRates,
+    pub building: JobRates,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobRates {
+    pub xp_per_action: u64,
+    pub money_minor_per_action: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -412,6 +467,40 @@ impl WorldRules {
             return Err(ConfigError::Invalid(
                 "phase1.item_stacking.despawn_ticks must be > 0".into(),
             ));
+        }
+        let phase2 = &self.phase2;
+        if phase2.homes.max_homes == 0 || phase2.homes.default_name.is_empty() {
+            return Err(ConfigError::Invalid(
+                "phase2.homes.max_homes and default_name must be non-empty".into(),
+            ));
+        }
+        if phase2.tpa.request_timeout_ticks == 0 {
+            return Err(ConfigError::Invalid(
+                "phase2.tpa.request_timeout_ticks must be > 0".into(),
+            ));
+        }
+        let jobs = &phase2.jobs;
+        if jobs.max_level == 0
+            || jobs.base_level_xp == 0
+            || jobs.level_growth_percent < 100
+            || jobs.prestige_xp_required == 0
+            || jobs.event_history == 0
+        {
+            return Err(ConfigError::Invalid(
+                "phase2.jobs level/xp/growth/prestige/history values are invalid".into(),
+            ));
+        }
+        for (name, rates) in [
+            ("mining", &jobs.mining),
+            ("woodcutting", &jobs.woodcutting),
+            ("fishing", &jobs.fishing),
+            ("building", &jobs.building),
+        ] {
+            if rates.money_minor_per_action < 0 {
+                return Err(ConfigError::Invalid(format!(
+                    "phase2.jobs.{name}.money_minor_per_action must be >= 0"
+                )));
+            }
         }
         Ok(())
     }
