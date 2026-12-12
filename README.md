@@ -1,0 +1,69 @@
+# Horizon
+
+Native Rust reimplementation of a Folia plugin stack for Minecraft 1.20.1
+(protocol 763, datapack `pack_format` 15). No JVM, no Bukkit API, no jar
+loading: behaviour is clean-room reimplemented from documented behaviour and
+play-testing.
+
+This repository currently contains **Phase 0 - Foundation**. Later phases,
+including the faster-redstone and pushable-storage engines, are specified in
+`HORIZON-REDSTONE-STORAGE.md` and tracked in `HORIZON-PORT.md` but remain
+disabled behind config flags until their acceptance suites pass.
+
+## Layout
+
+| Crate | Contents |
+| --- | --- |
+| `horizon-core` | Region ids, block positions, vanilla direction order, typed world rules. |
+| `horizon-nbt` | 1.20.1 binary NBT codec (Java modified UTF-8, deterministic compounds, gzip). |
+| `horizon-blockentity` | Stable block-entity type ids and byte-stable NBT for every 1.20.1 container. |
+| `horizon-permissions` | LuckPerms-compatible users/groups, inheritance, prefixes, meta, weight. |
+| `horizon-economy` | Transactional `i64` ledger with WAL, fsync and idempotent transaction ids. |
+| `horizon-text` | MiniMessage parser and 1.20.1 chat-component JSON serialiser. |
+| `horizon-persistence` | Atomic writes, per-region dirty generations, checksummed region store, async save timer. |
+| `horizon-region` | Per-region FIFO/priority queues, deterministic ticks, backpressure, ordered locks. |
+| `horizon-bench` | Phase 0 benchmark harness. |
+
+`data/horizon_world_rules.toml` is the shipped default config. Parsing is strict
+(`deny_unknown_fields`) and values that would break vanilla parity (signal cap
+15, update depth 512, piston chain <= 12) are validated at startup.
+
+## Invariants
+
+- One write owner per region. There is no global mutable queue; cross-region
+  work is posted into the target region's queue and runs on that region's next
+  tick.
+- Multi-region locks are acquired in ascending `RegionId` order
+  (`RegionLocks::with_two` enforces this). No lock is held across `await`.
+- No item loss: saved, moved and restarted containers keep byte-identical item
+  stacks, including slot, id, count and item NBT (`custom_data`, damage,
+  unknown fields).
+- Save files are written temp-file + `fsync` + `rename` + directory `fsync`;
+  each file carries a length and FNV-1a checksum. A `kill -9` leaves the old or
+  the new complete file.
+- Every gameplay feature is behind a config flag; shipped gameplay flags are
+  off until their acceptance tests are green.
+
+## Build and test
+
+```bash
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo run --release -p horizon-bench
+```
+
+The crash test spawns `save_probe`, saves a 500-container region in a loop,
+SIGKILLs it at a random point and verifies checksum, uniform snapshot marker
+and byte-identical restart.
+
+## Phase 0 acceptance evidence
+
+- NBT round trip for all 15 block-entity kinds and all tag types.
+- `kill -9` during save/restart test (`crates/horizon-persistence/tests/crash_safety.rs`).
+- 10k block entities load with median 34.7 us, p99 58.4 us, max 216.5 us
+  (`cargo test -p horizon-blockentity -- --nocapture`, release numbers in
+  `bench-phase0.txt`).
+- Permission inheritance matrix: wildcards, negation, cycles, temporary nodes,
+  default group, prefix/meta/weight ordering.
+
+See `bench-phase0.txt` for the benchmark output pasted into the phase 0 PR.
