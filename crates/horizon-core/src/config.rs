@@ -432,10 +432,27 @@ pub struct PregeneratorSettings {
     pub pause_when_players_online: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Phase6 {
-    pub voice: bool,
+    pub voice: VoiceSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VoiceSettings {
+    pub enabled: bool,
+    pub bind: String,
+    pub port: u16,
+    pub protocol_version: u16,
+    pub sample_rate: u32,
+    pub frame_ms: u16,
+    pub max_speakers: usize,
+    pub proximity_radius: f32,
+    pub jitter_buffer_ms: u16,
+    pub session_timeout_ms: u64,
+    pub handshake_token: u64,
+    pub bitrate: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -813,6 +830,24 @@ impl WorldRules {
         if pregenerator.chunks_per_tick == 0 || pregenerator.radius_chunks == 0 {
             return Err(ConfigError::Invalid(
                 "phase5.chunk_pregenerator chunks_per_tick/radius must be > 0".into(),
+            ));
+        }
+        let voice = &self.phase6.voice;
+        if voice.bind.is_empty()
+            || voice.max_speakers == 0
+            || voice.session_timeout_ms == 0
+            || !(8_000..=48_000).contains(&voice.sample_rate)
+            || !(10..=60).contains(&voice.frame_ms)
+            || !voice.proximity_radius.is_finite()
+            || voice.proximity_radius <= 0.0
+        {
+            return Err(ConfigError::Invalid(
+                "phase6.voice bind/speaker/sample/frame/radius values are invalid".into(),
+            ));
+        }
+        if voice.bitrate < 6_000 || voice.bitrate > 510_000 {
+            return Err(ConfigError::Invalid(
+                "phase6.voice.bitrate must be in 6000..=510000".into(),
             ));
         }
         Ok(())

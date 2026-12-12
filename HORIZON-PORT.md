@@ -104,11 +104,16 @@ chat prefixes/suffixes come from the permission store and user text is escaped;
 the pregenerator processes a bounded slice per tick and yields to gameplay.
 Shipped flags remain `false` for rollout.
 
-## Phase 6 - Voice `[ ]`
+## Phase 6 - Voice `[x]`
 
 Separate process: UDP service, Opus encode/decode, proximity routing, group
 chats, client-mod handshake. 20 concurrent speakers, <50 ms added latency, no
 tick impact.
+
+Implementation: `crates/horizon-voice` plus the standalone `horizon-voice`
+binary, config reference `docs/phase-6.md`. The service has no game-tick
+dependency; Opus is loaded at runtime, and a client-side jitter buffer handles
+reordering. Shipped flag remains `false` for rollout.
 
 ## Feature A - Faster redstone `[ ]`
 

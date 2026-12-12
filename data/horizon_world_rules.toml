@@ -341,8 +341,19 @@ chunks_per_tick = 4
 radius_chunks = 8
 pause_when_players_online = true
 
-[phase6]
-voice = false
+[phase6.voice]
+enabled = false
+bind = "127.0.0.1"
+port = 24454
+protocol_version = 1
+sample_rate = 48000
+frame_ms = 20
+max_speakers = 64
+proximity_radius = 32.0
+jitter_buffer_ms = 40
+session_timeout_ms = 30000
+handshake_token = 0
+bitrate = 32000
 
 [redstone]
 # FEATURE A - faster redstone. Default off until the six parity cases and the

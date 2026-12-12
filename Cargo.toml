@@ -15,6 +15,7 @@ members = [
     "crates/horizon-customitems",
     "crates/horizon-automation",
     "crates/horizon-ops",
+    "crates/horizon-voice",
     "crates/horizon-bench",
 ]
 
@@ -40,12 +41,14 @@ horizon-progression = { path = "crates/horizon-progression" }
 horizon-customitems = { path = "crates/horizon-customitems" }
 horizon-automation = { path = "crates/horizon-automation" }
 horizon-ops = { path = "crates/horizon-ops" }
+horizon-voice = { path = "crates/horizon-voice" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", "sync", "fs", "io-util"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", "sync", "fs", "io-util", "net"] }
 thiserror = "2"
+libloading = "0.8"
 tempfile = "3"
 
 [profile.release]
