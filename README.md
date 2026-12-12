@@ -5,10 +5,11 @@ Native Rust reimplementation of a Folia plugin stack for Minecraft 1.20.1
 loading: behaviour is clean-room reimplemented from documented behaviour and
 play-testing.
 
-This repository currently contains **Phase 0 - Foundation**. Later phases,
-including the faster-redstone and pushable-storage engines, are specified in
-`HORIZON-REDSTONE-STORAGE.md` and tracked in `HORIZON-PORT.md` but remain
-disabled behind config flags until their acceptance suites pass.
+This repository currently contains **Phase 0 - Foundation** and **Milestone 1 -
+Pushable storage**. Later phases, including the faster-redstone engine, are
+specified in `docs/HORIZON-REDSTONE-STORAGE.md` and tracked in
+`HORIZON-PORT.md` but remain disabled behind config flags until their
+acceptance suites pass.
 
 ## Layout
 
@@ -22,7 +23,8 @@ disabled behind config flags until their acceptance suites pass.
 | `horizon-text` | MiniMessage parser and 1.20.1 chat-component JSON serialiser. |
 | `horizon-persistence` | Atomic writes, per-region dirty generations, checksummed region store, async save timer. |
 | `horizon-region` | Per-region FIFO/priority queues, deterministic ticks, backpressure, ordered locks. |
-| `horizon-bench` | Phase 0 benchmark harness. |
+| `horizon-storage` | Pushable-storage snapshots and the piston move pipeline (section 2). |
+| `horizon-bench` | Phase 0 and milestone 1 benchmark harness. |
 
 `data/horizon_world_rules.toml` is the shipped default config. Parsing is strict
 (`deny_unknown_fields`) and values that would break vanilla parity (signal cap
@@ -50,6 +52,7 @@ disabled behind config flags until their acceptance suites pass.
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo run --release -p horizon-bench
+cargo run --release -p horizon-bench -- storage
 ```
 
 The crash test spawns `save_probe`, saves a 500-container region in a loop,
@@ -66,4 +69,10 @@ and byte-identical restart.
 - Permission inheritance matrix: wildcards, negation, cycles, temporary nodes,
   default group, prefix/meta/weight ordering.
 
-See `bench-phase0.txt` for the benchmark output pasted into the phase 0 PR.
+Milestone 1 adds 28 tests: the section 2.6 suite (items 1-10), every supported
+container kind, config strictness, chain limits, sticky pull, refusals,
+notification order, a 100-push leak test and a scheduler-backed deferred
+cross-region move.
+
+See `bench-phase0.txt` for the phase 0 benchmark output and
+`bench-milestone1.txt` for the 100-push before/after numbers.

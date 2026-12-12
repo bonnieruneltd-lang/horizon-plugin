@@ -85,18 +85,24 @@ tick impact.
 
 ## Feature A - Faster redstone `[ ]`
 
-Native redstone accelerator, spec in `HORIZON-REDSTONE-STORAGE.md` section 1.
+Native redstone accelerator, spec in `docs/HORIZON-REDSTONE-STORAGE.md` section 1.
 Dedupe per tick, union-find wire networks, NetId propagation capped at 15,
 vanilla expansion order and `updateDepth` 512, per-region budget 131072 with
 spill, boundary policy, metrics and `/redstone hotspot`.
 
-## Feature B - Pushable storage `[ ]`
+## Feature B - Pushable storage `[~]`
 
 Piston move pipeline for block entities, spec in
-`HORIZON-REDSTONE-STORAGE.md` section 2. Preserves Items, CustomName, Lock,
+`docs/HORIZON-REDSTONE-STORAGE.md` section 2. Preserves Items, CustomName, Lock,
 furnace timers, hopper cooldown, dropper disabled and shulker contents.
 Refuses occupied destinations, needs both double-chest halves, defers or
 cancels cross-region moves, denies sticky pull by default.
+
+Milestone 1: `horizon-storage` implements the section 2.1 pipeline, the 2.2
+preservation table and section 2.6 tests 1-10. The shipped flag remains
+`false` in this PR; enabling it is a separate rollout step. Non-container
+blocks terminate the chain and are validated as the destination, which is what
+makes the section 2.6 item 6 "stone at the destination" refusal possible.
 
 ## Datapacks `[ ]`
 

@@ -1,0 +1,5 @@
+Horizon milestone 1 benchmarks
+
+storage before :    0.760 ms / 100-push tick,     7.60 us/push (NBT round-trip snapshot)
+storage after  :    0.223 ms / 100-push tick,     2.23 us/push (Arc snapshot pipeline)
+storage speedup:     3.40x (70.6% less time)

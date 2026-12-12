@@ -5,12 +5,13 @@
 //! counters instead.
 
 use horizon_blockentity::{BlockEntity, BlockEntityKind, ItemStack};
-use horizon_core::{BlockPos, RegionId};
+use horizon_core::{BlockPos, Direction, RegionId};
 use horizon_economy::Ledger;
 use horizon_nbt::NbtTag;
 use horizon_permissions::{Group, PermissionNode, PermissionStore, User};
 use horizon_persistence::{atomic_write, RegionStore, Snapshot};
 use horizon_region::{Scheduler, TaskPriority};
+use horizon_storage::{piston_move, MemoryWorld, PistonMoveRequest, PistonRules, PistonWorld};
 use std::hint::black_box;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -34,6 +35,11 @@ fn sample_chest(index: i32) -> BlockEntity {
 }
 
 fn main() {
+    if std::env::args().any(|argument| argument == "storage") {
+        println!("Horizon milestone 1 benchmarks\n");
+        bench_pushable_storage();
+        return;
+    }
     println!("Horizon phase 0 benchmarks\n");
 
     bench_nbt();
@@ -43,6 +49,7 @@ fn main() {
     bench_scheduler();
     bench_persistence();
     bench_text();
+    bench_pushable_storage();
 }
 
 fn bench_nbt() {
@@ -272,5 +279,121 @@ fn bench_text() {
         "minimessage    : {:>8.2} k parse/s  ({} plain chars)",
         iterations as f64 / elapsed.as_secs_f64() / 1e3,
         chars / iterations
+    );
+}
+
+fn storage_world() -> (MemoryWorld, Vec<BlockPos>) {
+    let mut world = MemoryWorld::default();
+    world.load_region(RegionId(0));
+    let mut sources = Vec::with_capacity(100);
+    for index in 0..100 {
+        let pos = BlockPos::new(1 + index * 4, 64, 0);
+        let mut chest = BlockEntity::new(BlockEntityKind::Chest, pos);
+        for slot in 0..3u8 {
+            chest
+                .set_item(
+                    ItemStack::new(slot, "minecraft:diamond", 5).with_custom_data(
+                        NbtTag::compound([
+                            ("chest", NbtTag::Int(index)),
+                            ("slot", NbtTag::Byte(slot as i8)),
+                        ]),
+                    ),
+                )
+                .unwrap();
+        }
+        world.insert_container(pos, chest);
+        sources.push(pos);
+    }
+    (world, sources)
+}
+
+/// "Before": plugin-style move that serialises the block entity through NBT
+/// for every push before restoring it at the destination.
+fn baseline_push(world: &mut MemoryWorld, source: BlockPos) {
+    let destination = source.offset(Direction::East);
+    let kind = world.block(source);
+    let entity = world.block_entity(source).expect("chest").clone();
+    let bytes = entity.to_bytes();
+    let mut restored = BlockEntity::from_bytes(&bytes).expect("nbt round-trip");
+    world.clear_block(source);
+    world.place_block(destination, kind);
+    restored.pos = destination;
+    world.restore_block_entity(destination, restored);
+    for direction in Direction::EXPANSION_ORDER {
+        world.notify_neighbour(source, direction);
+    }
+    for direction in Direction::EXPANSION_ORDER {
+        world.notify_neighbour(destination, direction);
+    }
+    world.mark_region_dirty(RegionId(0));
+}
+
+fn bench_pushable_storage() {
+    let iterations = 200u32;
+    let mut rules = PistonRules::from_shipped().expect("shipped storage rules");
+    rules.pushable_storage = true;
+
+    // Correctness: both paths produce the same destination entities.
+    {
+        let (mut baseline_world, sources) = storage_world();
+        for source in &sources {
+            baseline_push(&mut baseline_world, *source);
+        }
+        let (mut native_world, sources_native) = storage_world();
+        for source in &sources_native {
+            let outcome = piston_move(
+                &mut native_world,
+                &PistonMoveRequest::push(source.offset_by(-1, 0, 0), Direction::East),
+                &rules,
+            );
+            assert!(outcome.receipt().is_some());
+        }
+        assert_eq!(baseline_world.entities(), native_world.entities());
+        assert_eq!(native_world.entity_count(), 100);
+    }
+
+    let mut baseline = std::time::Duration::ZERO;
+    for _ in 0..iterations {
+        let (mut world, sources) = storage_world();
+        let start = Instant::now();
+        for source in &sources {
+            baseline_push(&mut world, *source);
+        }
+        baseline += start.elapsed();
+        black_box(world.entity_count());
+    }
+
+    let mut native = std::time::Duration::ZERO;
+    for _ in 0..iterations {
+        let (mut world, sources) = storage_world();
+        let start = Instant::now();
+        for source in &sources {
+            let outcome = piston_move(
+                &mut world,
+                &PistonMoveRequest::push(source.offset_by(-1, 0, 0), Direction::East),
+                &rules,
+            );
+            debug_assert!(outcome.receipt().is_some());
+        }
+        native += start.elapsed();
+        black_box(world.entity_count());
+    }
+
+    let baseline_tick = baseline.as_secs_f64() * 1e3 / f64::from(iterations);
+    let native_tick = native.as_secs_f64() * 1e3 / f64::from(iterations);
+    let baseline_push = baseline.as_secs_f64() * 1e6 / (f64::from(iterations) * 100.0);
+    let native_push = native.as_secs_f64() * 1e6 / (f64::from(iterations) * 100.0);
+    println!(
+        "storage before : {:>8.3} ms / 100-push tick, {:>8.2} us/push (NBT round-trip snapshot)",
+        baseline_tick, baseline_push
+    );
+    println!(
+        "storage after  : {:>8.3} ms / 100-push tick, {:>8.2} us/push (Arc snapshot pipeline)",
+        native_tick, native_push
+    );
+    println!(
+        "storage speedup: {:>8.2}x ({:.1}% less time)",
+        baseline_tick / native_tick,
+        (1.0 - native_tick / baseline_tick) * 100.0
     );
 }

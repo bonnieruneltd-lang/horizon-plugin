@@ -39,6 +39,8 @@ the flag and adds the tests.
 | `redstone.per_region_tick_budget` | `131072` | Feature A budget; spill-to-next-tick. |
 | `redstone.boundary_policy` | `defer` | `lock` / `defer` / `deny`. |
 | `storage.max_piston_chain` | `12` | Vanilla piston limit. |
+| `storage.allow_double_chest_half` | `false` | Allow moving one half of a double chest. |
+| `storage.require_both_chest_halves` | `true` | Refuse a push that would split a double chest. |
 | `storage.cross_region_move` | `defer` | `allow` / `defer` / `cancel`. |
 | `storage.sticky_pull` | `false` | Denied by default; spec allows enabling. |
 
