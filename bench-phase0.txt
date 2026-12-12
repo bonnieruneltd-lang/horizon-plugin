@@ -1,3 +1,7 @@
+# BASELINE STATUS (2026-12-12): single run, grandfathered.
+# Not protocol-compliant: no run count, spread, min/max, machine or rustc version.
+# Re-baseline under agents/optimizer.md before citing as a median; do not quote a spread for these.
+
 Horizon phase 0 benchmarks
 
 nbt            : encode    12.24 us/op  decode    26.00 us/op  (4140 bytes/storage)

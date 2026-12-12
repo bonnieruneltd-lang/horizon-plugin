@@ -1,3 +1,7 @@
+# BASELINE STATUS (2026-12-12): single run, grandfathered.
+# Not protocol-compliant: no run count, spread, min/max, machine or rustc version.
+# Re-baseline under agents/optimizer.md before citing as a median; do not quote a spread for these.
+
 Horizon milestone 1 benchmarks
 
 storage before :    0.760 ms / 100-push tick,     7.60 us/push (NBT round-trip snapshot)

@@ -1,3 +1,7 @@
+# BASELINE STATUS (2026-12-12): single run, grandfathered.
+# Not protocol-compliant: no run count, spread, min/max, machine or rustc version.
+# Re-baseline under agents/optimizer.md before citing as a median; do not quote a spread for these.
+
 Horizon feature A benchmarks
 
 clock           : fast        18000 steps/ 28.38ms, ref     48015000 steps/   2.82s, 2667.50x, 3 hotspots

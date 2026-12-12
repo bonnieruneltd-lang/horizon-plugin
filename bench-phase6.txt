@@ -1,3 +1,7 @@
+# BASELINE STATUS (2026-12-12): single run, grandfathered.
+# Not protocol-compliant: no run count, spread, min/max, machine or rustc version.
+# Re-baseline under agents/optimizer.md before citing as a median; do not quote a spread for these.
+
 Horizon phase 6 benchmarks
 
 voice handshake:  1805.22 k handshakes/s
