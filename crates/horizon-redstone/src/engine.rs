@@ -1,4 +1,5 @@
 use crate::block::Block;
+use crate::comparator::{self, ComparatorMode, ComparatorSettings};
 use crate::networks::WireNets;
 use crate::queue::UpdateQueue;
 use horizon_core::{BlockPos, Direction};
@@ -34,6 +35,7 @@ struct State {
     tick: u64,
     metrics: EngineMetrics,
     depth_cap: u32,
+    comparators: ComparatorSettings,
 }
 
 impl State {
@@ -44,12 +46,30 @@ impl State {
             tick: 0,
             metrics: EngineMetrics::default(),
             depth_cap,
+            comparators: ComparatorSettings::default(),
         }
+    }
+
+    fn is_device_block(&self, block: &Block) -> bool {
+        block.is_device() && (self.comparators.enabled || !block.is_comparator())
+    }
+
+    /// Turns comparator semantics on or off and rebuilds the device index, so a
+    /// disabled comparator is treated exactly like a solid block.
+    fn set_comparators(&mut self, settings: ComparatorSettings) {
+        self.comparators = settings;
+        let devices: BTreeSet<BlockPos> = self
+            .blocks
+            .iter()
+            .filter(|(_, block)| self.is_device_block(block))
+            .map(|(pos, _)| *pos)
+            .collect();
+        self.devices = devices;
     }
 
     fn set_block(&mut self, pos: BlockPos, block: Block) -> bool {
         let old = self.blocks.insert(pos, block.clone());
-        if block.is_device() {
+        if self.is_device_block(&block) {
             self.devices.insert(pos);
         } else {
             self.devices.remove(&pos);
@@ -85,6 +105,26 @@ impl State {
                     }
                 }
                 Block::Repeater { .. } => {}
+                Block::Comparator {
+                    facing,
+                    mode,
+                    powered,
+                    pending: Some((due, target)),
+                } if due <= tick && self.comparators.enabled => {
+                    self.blocks.insert(
+                        *pos,
+                        Block::Comparator {
+                            facing,
+                            mode,
+                            powered: target,
+                            pending: None,
+                        },
+                    );
+                    if target != powered {
+                        changed.push(*pos);
+                    }
+                }
+                Block::Comparator { .. } => {}
                 Block::Observer {
                     facing,
                     pulse_until,
@@ -206,6 +246,25 @@ impl State {
                         );
                     }
                 }
+                Block::Comparator {
+                    facing,
+                    mode,
+                    powered,
+                    pending: None,
+                } if self.comparators.enabled => {
+                    let target = self.comparator_output(*pos, facing, mode, 0) > 0;
+                    if target != powered {
+                        self.blocks.insert(
+                            *pos,
+                            Block::Comparator {
+                                facing,
+                                mode,
+                                powered,
+                                pending: Some((self.tick + comparator::DELAY_TICKS, target)),
+                            },
+                        );
+                    }
+                }
                 _ => {}
             }
         }
@@ -213,41 +272,85 @@ impl State {
     }
 
     fn input_power(&self, pos: BlockPos) -> u8 {
+        self.input_power_at(pos, 0)
+    }
+
+    /// Strength arriving at `pos` from the block model. Comparators are read
+    /// recursively (their analogue output is derived from live inputs), bounded
+    /// by `comparator::MAX_READ_DEPTH` so feedback loops terminate.
+    fn input_power_at(&self, pos: BlockPos, depth: u8) -> u8 {
         match self.blocks.get(&pos) {
             Some(Block::Dust { power }) => *power,
             Some(Block::Lever { on: true }) => 15,
+            Some(Block::Comparator {
+                facing,
+                mode,
+                powered: true,
+                ..
+            }) if self.comparators.enabled && depth < comparator::MAX_READ_DEPTH => {
+                self.comparator_output(pos, *facing, *mode, depth + 1)
+            }
             _ => 0,
         }
+    }
+
+    /// Signal strength a comparator at `pos` emits, from its live inputs:
+    /// rear input plus the strongest of the two side inputs.
+    fn comparator_output(
+        &self,
+        pos: BlockPos,
+        facing: Direction,
+        mode: ComparatorMode,
+        depth: u8,
+    ) -> u8 {
+        let rear = self.input_power_at(pos.offset(facing.opposite()), depth);
+        let [left, right] = comparator::sides(facing);
+        let side = self
+            .input_power_at(pos.offset(left), depth)
+            .max(self.input_power_at(pos.offset(right), depth));
+        comparator::output(mode, rear, side)
     }
 
     fn source_positions(&self) -> Vec<BlockPos> {
         self.devices.iter().copied().collect()
     }
 
-    fn emitted_dust(&self, pos: BlockPos, block: &Block) -> Vec<BlockPos> {
+    /// Dust positions a block drives, with the strength it seeds them at.
+    fn emitted_dust(&self, pos: BlockPos, block: &Block) -> Vec<(BlockPos, u8)> {
         let mut out = Vec::new();
         match block {
             Block::Lever { on: true } => {
-                out.extend(Direction::EXPANSION_ORDER.map(|dir| pos.offset(dir)));
+                out.extend(Direction::EXPANSION_ORDER.map(|dir| (pos.offset(dir), 15)));
             }
             Block::Torch { lit: true, input } => {
                 out.extend(
                     Direction::EXPANSION_ORDER
                         .into_iter()
                         .filter(|dir| dir != input)
-                        .map(|dir| pos.offset(dir)),
+                        .map(|dir| (pos.offset(dir), 15)),
                 );
             }
             Block::Repeater {
                 facing,
                 powered: true,
                 ..
-            } => out.push(pos.offset(*facing)),
+            } => out.push((pos.offset(*facing), 15)),
             Block::Observer {
                 facing,
                 pulse_until,
                 ..
-            } if *pulse_until > self.tick => out.push(pos.offset(facing.opposite())),
+            } if *pulse_until > self.tick => out.push((pos.offset(facing.opposite()), 15)),
+            Block::Comparator {
+                facing,
+                mode,
+                powered: true,
+                ..
+            } if self.comparators.enabled => {
+                let strength = self.comparator_output(pos, *facing, *mode, 0);
+                if strength > 0 {
+                    out.push((pos.offset(*facing), strength));
+                }
+            }
             _ => {}
         }
         out
@@ -263,7 +366,10 @@ impl State {
             let Some(block) = self.blocks.get(source).cloned() else {
                 continue;
             };
-            for candidate in self.emitted_dust(*source, &block) {
+            for (candidate, strength) in self.emitted_dust(*source, &block) {
+                if strength == 0 {
+                    continue;
+                }
                 if !self.blocks.get(&candidate).is_some_and(Block::is_dust) {
                     continue;
                 }
@@ -272,8 +378,8 @@ impl State {
                 }
                 power
                     .entry(candidate)
-                    .and_modify(|value| *value = (*value).max(15))
-                    .or_insert(15);
+                    .and_modify(|value| *value = (*value).max(strength))
+                    .or_insert(strength);
             }
         }
         let mut queue: VecDeque<BlockPos> = power.keys().copied().collect();
@@ -334,6 +440,12 @@ impl ReferenceEngine {
         Self {
             state: State::new(depth_cap),
         }
+    }
+
+    /// Enables or disables comparator semantics (disabled by default).
+    pub fn with_comparators(mut self, settings: ComparatorSettings) -> Self {
+        self.state.set_comparators(settings);
+        self
     }
 
     pub fn from_config(settings: &horizon_core::config::Redstone) -> Self {
@@ -423,8 +535,43 @@ impl FastEngine {
         self
     }
 
+    /// Enables or disables comparator semantics (disabled by default).
+    pub fn with_comparators(mut self, settings: ComparatorSettings) -> Self {
+        self.state.set_comparators(settings);
+        self
+    }
+
     pub fn net_count(&self) -> usize {
         self.nets.net_count()
+    }
+
+    /// Dust networks read by an enabled comparator (rear and sides, plus the
+    /// output side, which is harmless and simpler). Recomputed every tick so a
+    /// pure strength change is seen on the same tick as the reference engine.
+    fn comparator_adjacent_nets(&self) -> BTreeSet<u32> {
+        let mut nets = BTreeSet::new();
+        if !self.state.comparators.enabled {
+            return nets;
+        }
+        for pos in &self.state.devices {
+            if !matches!(self.state.blocks.get(pos), Some(Block::Comparator { .. })) {
+                continue;
+            }
+            for direction in Direction::EXPANSION_ORDER {
+                let neighbour = pos.offset(direction);
+                if self
+                    .state
+                    .blocks
+                    .get(&neighbour)
+                    .is_some_and(Block::is_dust)
+                {
+                    if let Some(net) = self.nets.net_for(neighbour) {
+                        nets.insert(net);
+                    }
+                }
+            }
+        }
+        nets
     }
 
     pub fn from_config(settings: &horizon_core::config::Redstone) -> Self {
@@ -489,7 +636,13 @@ impl RedstoneEngine for FastEngine {
                 .metrics
                 .boundary_denied
                 .saturating_add(queue.denied());
-            self.nets.nets_for(dispatched, &self.state.blocks)
+            let mut dirty = self.nets.nets_for(dispatched, &self.state.blocks);
+            // A comparator's analogue output is derived from live inputs, so a
+            // strength change can happen without any latch/dispatch. Recompute
+            // every dust net adjacent to a comparator each tick (a small, bounded
+            // set) so both engines read the same committed inputs at every tick.
+            dirty.extend(self.comparator_adjacent_nets());
+            dirty
         };
         self.state.metrics.dispatches = self
             .state

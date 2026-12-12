@@ -8,4 +8,5 @@ publish.workspace = true
 
 [dependencies]
 horizon-core.workspace = true
+serde.workspace = true
 thiserror.workspace = true
