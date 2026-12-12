@@ -133,6 +133,8 @@ tested libraries; parity semantics are not rewritten.
 - Feature implementer: new feature crate/module + its tests/docs/bench entry.
 - Lead developer: `AGENTS.md`, `agents/**`, `docs/server-integration-plan.md`,
   ADRs, review notes; no feature code.
+- Persona creator: persona/voice sections in `agents/**`, prompt templates and
+  persona evaluation notes; technical content approved by the lead developer.
 
 Cross-ownership changes are split into a library API PR + an adapter PR.
 

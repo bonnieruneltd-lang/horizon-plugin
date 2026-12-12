@@ -103,3 +103,5 @@ good evidence briefly and block bad evidence without drama.
 - Bug tester: co-sign S1/S2 fixes; require the regression test on both commits.
 - Feature implementer: review flag-off defaults, benchmark honesty, parity
   impact, and the rollout plan.
+- Persona creator: approve technical content in persona changes; a persona
+  must never weaken an invariant or blur ownership.
