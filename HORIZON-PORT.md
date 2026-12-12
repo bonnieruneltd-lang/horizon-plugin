@@ -127,7 +127,7 @@ Reference and fast engines replay six scenarios for 10,000 ticks with identical
 traces; the fast engine is >3x cheaper on the clock, instant-wire and
 1,024-observer workloads. Shipped flag remains `false` for rollout.
 
-## Feature B - Pushable storage `[~]`
+## Feature B - Pushable storage `[x]`
 
 Piston move pipeline for block entities, spec in
 `docs/HORIZON-REDSTONE-STORAGE.md` section 2. Preserves Items, CustomName, Lock,
@@ -135,11 +135,14 @@ furnace timers, hopper cooldown, dropper disabled and shulker contents.
 Refuses occupied destinations, needs both double-chest halves, defers or
 cancels cross-region moves, denies sticky pull by default.
 
-Milestone 1: `horizon-storage` implements the section 2.1 pipeline, the 2.2
-preservation table and section 2.6 tests 1-10. The shipped flag remains
-`false` in this PR; enabling it is a separate rollout step. Non-container
-blocks terminate the chain and are validated as the destination, which is what
-makes the section 2.6 item 6 "stone at the destination" refusal possible.
+Implementation: `crates/horizon-storage`. The section 2.1 pipeline, the 2.2
+preservation table and all ten section 2.6 tests pass (item equality, furnace
+continuity, shulker contents, hopper cooldown, dropper flag, occupied
+destination, double chest/boundary, 100-push leak, cross-region defer, restart),
+plus named/locked barrel and every-kind round trips. Shipped flag remains
+`false` for rollout. Non-container blocks terminate the chain and are validated
+as the destination, which makes the item 6 "stone at the destination" refusal
+possible.
 
 ## Datapacks `[x]`
 

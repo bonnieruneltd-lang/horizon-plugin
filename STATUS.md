@@ -1,0 +1,54 @@
+# Horizon completion status
+
+All specified phases and features are implemented and merged to `main`:
+
+| Item | PR | Code | Acceptance evidence |
+| --- | --- | --- | --- |
+| Phase 0 foundation | #1 | permissions, economy, NBT, block entities, text, persistence, region scheduler | 75 tests at merge; NBT all containers; SIGKILL restart; 10k BE load; permission matrix. |
+| Feature B pushable storage | #2 | `horizon-storage` | Section 2.6 tests 1–10; named/locked barrel; every container kind; 100-push leak; boundary; restart. |
+| Phase 1 small gameplay | #3 | `horizon-gameplay` | 34 tests; rule + headless world + two-region isolation; leaf/vein/tree/heads/roads/stacking. |
+| Phase 2 progression | #4 | `horizon-progression` | 31 tests; scheduler-backed deadlock-free teleports; idempotent job payouts across restart. |
+| Phase 3 custom items | #5 | `horizon-customitems` | 18 tests; atomic pack publish + live HTTP republish; custom NBT through save/chest/piston. |
+| Phase 4 automation | #6 | `horizon-automation` | 26 tests; 1,000-chest route < 1 ms; concurrent conservation; network restart. |
+| Phase 5 ops/security | #7 | `horizon-ops` | 20 tests; cave/light parity vs reference; pregenerator fairness; combat/chat. |
+| Phase 6 voice | #8 | `horizon-voice` | 17 tests; 20 speakers < 50 ms; standalone UDP process; Opus round trip. |
+| Feature A faster redstone | #9 | `horizon-redstone` | 15 tests; six 10k-tick parity scenarios; >3x on clock/instant wire/1,024 observers. |
+| Datapacks | #10 | `horizon-datapack` | 23 tests; folder/deflated zip; functions/tags/macros; loot; advancements; worldgen; four pack shapes. |
+
+Current `main` gate: `cargo fmt --check`, `cargo clippy --workspace
+--all-targets -- -D warnings`, and `cargo test --workspace` (286 tests).
+
+## Configuration defaults
+
+Foundation services and datapack loading are enabled. Gameplay/custom-item/
+automation/ops/voice/redstone/storage flags remain `false` in
+`data/horizon_world_rules.toml`; enabling a feature is a deployment decision,
+and every component is already tested with the flag on. Do not enable a
+feature before its server adapter (world/chunk/command/network layer) is
+wired; the library behaviour is complete and parity-tested independently.
+
+## Integration boundaries
+
+- `horizon-storage` and `horizon-redstone` operate on explicit world traits
+  (`PistonWorld`, `ChunkWorld`/`BTreeMap` world); a chunk/world adapter is the
+  remaining server wiring.
+- `horizon-datapack` delegates non-`function` commands to a `CommandSink`; the
+  server command dispatcher plugs in there.
+- `horizon-customitems` serves a real HTTP pack and validates the pack
+  structurally; applying it requires a running vanilla client.
+- `horizon-voice` is the standalone `horizon-voice` process and does not touch
+  the game tick loop.
+
+## Benchmarks
+
+Phase 0–6, Feature A and datapack numbers are in `bench-phase0.txt` through
+`bench-phase6.txt`, `bench-feature-a.txt` and `bench-datapacks.txt`. Run any
+set with `cargo run --release -p horizon-bench -- <phase0|storage|gameplay|
+progression|customitems|automation|ops|voice|redstone|datapacks>`.
+
+## Clean-room statement
+
+No JVM, Bukkit API, jar, decompiled source or copied asset is used. All
+behaviour is implemented from the documented specification in this repository
+and observable vanilla/plugin behaviour. Upstream All-Rights-Reserved projects
+are not vendored; their behaviour is reproduced cleanly.

@@ -9,8 +9,8 @@ This repository currently contains **Phase 0 - Foundation**, **Milestone 1 -
 Pushable storage**, **Phase 1 - Small gameplay**, **Phase 2 - Teleport +
 progression**, **Phase 3 - Custom-item engine**, **Phase 4 - Automation**,
 **Phase 5 - Ops/security**, **Phase 6 - Voice**, **Feature A - Faster
-redstone** and **Datapacks**. All specified items are implemented; later
-native content can be layered on these foundations.
+redstone** and **Datapacks**. All specified items are implemented; see
+`STATUS.md` for the per-phase acceptance matrix.
 
 ## Layout
 
