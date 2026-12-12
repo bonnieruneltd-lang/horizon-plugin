@@ -7,10 +7,9 @@ play-testing.
 
 This repository currently contains **Phase 0 - Foundation**, **Milestone 1 -
 Pushable storage**, **Phase 1 - Small gameplay**, **Phase 2 - Teleport +
-progression**, **Phase 3 - Custom-item engine** and **Phase 4 - Automation**.
-Later phases, including the faster-redstone engine, are specified in
-`docs/HORIZON-REDSTONE-STORAGE.md` and tracked in `HORIZON-PORT.md` but remain
-disabled behind config flags until their acceptance suites pass.
+progression**, **Phase 3 - Custom-item engine**, **Phase 4 - Automation** and
+**Phase 5 - Ops/security**. Phase 6 (voice) and Feature A (faster redstone)
+remain specified but disabled behind flags.
 
 ## Layout
 
@@ -29,7 +28,8 @@ disabled behind config flags until their acceptance suites pass.
 | `horizon-progression` | Homes, warps, TPA, jobs/levels/prestige and atomic cross-server data. |
 | `horizon-customitems` | Deterministic resource packs/host and custom item state/abilities. |
 | `horizon-automation` | GUI spawners, auto-mines and indexed linked-chest storage networks. |
-| `horizon-bench` | Phase 0-4 benchmark harness. |
+| `horizon-ops` | Ore obfuscation, combat tags, chat formatting and the pregenerator. |
+| `horizon-bench` | Phase 0-5 benchmark harness. |
 
 `data/horizon_world_rules.toml` is the shipped default config. Parsing is strict
 (`deny_unknown_fields`) and values that would break vanilla parity (signal cap
@@ -62,6 +62,7 @@ cargo run --release -p horizon-bench -- gameplay
 cargo run --release -p horizon-bench -- progression
 cargo run --release -p horizon-bench -- customitems
 cargo run --release -p horizon-bench -- automation
+cargo run --release -p horizon-bench -- ops
 ```
 
 The crash test spawns `save_probe`, saves a 500-container region in a loop,
@@ -103,6 +104,9 @@ redstone modes, auto-mine regions/timers/permissions/overflow buffering, network
 routing/terminal/NBT/limits, 1,000-chest latency, atomic restart, and concurrent
 insert/extract conservation across two regions.
 
-See `bench-phase0.txt`, `bench-milestone1.txt`, `bench-phase1.txt`,
-`bench-phase2.txt`, `bench-phase3.txt` and `bench-phase4.txt` for the benchmark
-output.
+Phase 5 adds 20 tests across `horizon-ops`: cave/light obfuscation parity against
+a reference encoder, deterministic packet bytes/world immutability, combat
+expiry/logout penalties/teleport blocking, permission chat with escaping, and
+pregenerator budget/pause/progress plus scheduler fairness.
+
+See `bench-phase0.txt` … `bench-phase5.txt` for the benchmark output.

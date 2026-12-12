@@ -1,0 +1,7 @@
+Horizon phase 5 benchmarks
+
+obfuscation    :   172.09 us/section (cave, 161 hidden, 8 KiB packet)
+obfuscation    :   161.95 us/section (light)
+combat tag     :    16.21 M tags/s
+chat format    :   475.19 k messages/s
+pregenerator   : 11567.38 M chunks/s (1000000 chunks, budget 1000)

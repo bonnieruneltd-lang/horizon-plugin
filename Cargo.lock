@@ -110,6 +110,7 @@ dependencies = [
  "horizon-economy",
  "horizon-gameplay",
  "horizon-nbt",
+ "horizon-ops",
  "horizon-permissions",
  "horizon-persistence",
  "horizon-progression",
@@ -177,6 +178,17 @@ name = "horizon-nbt"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "thiserror",
+]
+
+[[package]]
+name = "horizon-ops"
+version = "0.1.0"
+dependencies = [
+ "horizon-core",
+ "horizon-permissions",
+ "horizon-region",
+ "horizon-text",
  "thiserror",
 ]
 

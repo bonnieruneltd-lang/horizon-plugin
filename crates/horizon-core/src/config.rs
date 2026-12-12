@@ -371,10 +371,65 @@ pub struct StorageNetworkSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Phase5 {
-    pub ore_obfuscation: bool,
-    pub combat_tagging: bool,
-    pub chat_formatting: bool,
-    pub chunk_pregenerator: bool,
+    pub ore_obfuscation: OreObfuscationSettings,
+    pub combat_tagging: CombatSettings,
+    pub chat_formatting: ChatFormattingSettings,
+    pub chunk_pregenerator: PregeneratorSettings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ObfuscationMode {
+    Cave,
+    Light,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OreObfuscationSettings {
+    pub enabled: bool,
+    pub mode: ObfuscationMode,
+    pub hidden_blocks: Vec<String>,
+    pub replacements: Vec<String>,
+    pub cave_radius: u8,
+    pub light_threshold: u8,
+    pub seed: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogoutPenalty {
+    None,
+    DropItems,
+    Kill,
+    DropAndKill,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CombatSettings {
+    pub enabled: bool,
+    pub tag_duration_ticks: u64,
+    pub logout_penalty: LogoutPenalty,
+    pub prevent_teleport: bool,
+    pub xp_loss_percent: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatFormattingSettings {
+    pub enabled: bool,
+    pub format: String,
+    pub max_length: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PregeneratorSettings {
+    pub enabled: bool,
+    pub chunks_per_tick: u32,
+    pub radius_chunks: u32,
+    pub pause_when_players_online: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -718,6 +773,46 @@ impl WorldRules {
         {
             return Err(ConfigError::Invalid(
                 "phase4.storage_networks slot/stack/chest limits are invalid".into(),
+            ));
+        }
+        let obfuscation = &self.phase5.ore_obfuscation;
+        if obfuscation.hidden_blocks.is_empty() || obfuscation.replacements.is_empty() {
+            return Err(ConfigError::Invalid(
+                "phase5.ore_obfuscation hidden_blocks/replacements must not be empty".into(),
+            ));
+        }
+        if obfuscation.cave_radius > 4 || obfuscation.light_threshold > 15 {
+            return Err(ConfigError::Invalid(
+                "phase5.ore_obfuscation radius/threshold out of range".into(),
+            ));
+        }
+        for replacement in &obfuscation.replacements {
+            if obfuscation.hidden_blocks.contains(replacement) {
+                return Err(ConfigError::Invalid(
+                    "phase5.ore_obfuscation replacement cannot be a hidden block".into(),
+                ));
+            }
+        }
+        if self.phase5.combat_tagging.tag_duration_ticks == 0
+            || self.phase5.combat_tagging.xp_loss_percent > 100
+        {
+            return Err(ConfigError::Invalid(
+                "phase5.combat_tagging duration/xp loss is invalid".into(),
+            ));
+        }
+        let chat = &self.phase5.chat_formatting;
+        if chat.max_length == 0
+            || !chat.format.contains("{name}")
+            || !chat.format.contains("{message}")
+        {
+            return Err(ConfigError::Invalid(
+                "phase5.chat_formatting needs max_length, {name} and {message}".into(),
+            ));
+        }
+        let pregenerator = &self.phase5.chunk_pregenerator;
+        if pregenerator.chunks_per_tick == 0 || pregenerator.radius_chunks == 0 {
+            return Err(ConfigError::Invalid(
+                "phase5.chunk_pregenerator chunks_per_tick/radius must be > 0".into(),
             ));
         }
         Ok(())
