@@ -107,8 +107,8 @@ Shipped flags remain `false` for rollout.
 ## Phase 6 - Voice `[x]`
 
 Separate process: UDP service, Opus encode/decode, proximity routing, group
-chats, client-mod handshake. 20 concurrent speakers, <50 ms added latency, no
-tick impact.
+chats, client-mod handshake. 20 concurrent speakers, <50 ms routing latency per
+datagram (codec and UDP excluded), no tick impact.
 
 Implementation: `crates/horizon-voice` plus the standalone `horizon-voice`
 binary, config reference `docs/phase-6.md`. The service has no game-tick

@@ -9,10 +9,10 @@ All specified phases and features are implemented and merged to `main`:
 | Phase 1 small gameplay | #3 | `horizon-gameplay` | 34 tests; rule + headless world + two-region isolation; leaf/vein/tree/heads/roads/stacking. |
 | Phase 2 progression | #4 | `horizon-progression` | 31 tests; scheduler-backed deadlock-free teleports; idempotent job payouts across restart. |
 | Phase 3 custom items | #5 | `horizon-customitems` | 18 tests; atomic pack publish + live HTTP republish; custom NBT through save/chest/piston. |
-| Phase 4 automation | #6 | `horizon-automation` | 26 tests; 1,000-chest route < 1 ms; concurrent conservation; network restart. |
+| Phase 4 automation | #6 | `horizon-automation` | 26 tests; 1,000-chest network insert < 1 ms (per insertion); concurrent conservation; network restart. |
 | Phase 5 ops/security | #7 | `horizon-ops` | 20 tests; cave/light parity vs reference; pregenerator fairness; combat/chat. |
-| Phase 6 voice | #8 | `horizon-voice` | 17 tests; 20 speakers < 50 ms; standalone UDP process; Opus round trip. |
-| Feature A faster redstone | #9 | `horizon-redstone` | 15 tests; six 10k-tick parity scenarios; >3x on clock/instant wire/1,024 observers. |
+| Phase 6 voice | #8 | `horizon-voice` | 17 tests; 20 speakers, routing latency < 50 ms; standalone UDP process; Opus round trip. |
+| Feature A faster redstone | #9 | `horizon-redstone` | 14 tests; six 10k-tick parity scenarios; >3x on clock/instant wire/1,024 observers. |
 | Datapacks | #10 | `horizon-datapack` | 23 tests; folder/deflated zip; functions/tags/macros; loot; advancements; worldgen; four pack shapes. |
 
 Current `main` gate: `cargo fmt --check`, `cargo clippy --workspace
