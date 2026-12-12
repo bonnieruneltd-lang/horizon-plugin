@@ -1,0 +1,5 @@
+Horizon phase 6 benchmarks
+
+voice handshake:  1805.22 k handshakes/s
+voice routing  :   909.26 k frames/s, max 0.054 ms (17.3 M deliveries/s)
+opus           :    77.83 us/encode,    20.40 us/decode,  203.6x realtime (128 B)

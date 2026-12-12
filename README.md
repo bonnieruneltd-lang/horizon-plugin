@@ -7,9 +7,9 @@ play-testing.
 
 This repository currently contains **Phase 0 - Foundation**, **Milestone 1 -
 Pushable storage**, **Phase 1 - Small gameplay**, **Phase 2 - Teleport +
-progression**, **Phase 3 - Custom-item engine**, **Phase 4 - Automation** and
-**Phase 5 - Ops/security**. Phase 6 (voice) and Feature A (faster redstone)
-remain specified but disabled behind flags.
+progression**, **Phase 3 - Custom-item engine**, **Phase 4 - Automation**,
+**Phase 5 - Ops/security** and **Phase 6 - Voice**. Feature A (faster redstone)
+remains specified but disabled behind flags.
 
 ## Layout
 
@@ -29,7 +29,8 @@ remain specified but disabled behind flags.
 | `horizon-customitems` | Deterministic resource packs/host and custom item state/abilities. |
 | `horizon-automation` | GUI spawners, auto-mines and indexed linked-chest storage networks. |
 | `horizon-ops` | Ore obfuscation, combat tags, chat formatting and the pregenerator. |
-| `horizon-bench` | Phase 0-5 benchmark harness. |
+| `horizon-voice` | Standalone UDP voice service, Opus codec and jitter buffer. |
+| `horizon-bench` | Phase 0-6 benchmark harness. |
 
 `data/horizon_world_rules.toml` is the shipped default config. Parsing is strict
 (`deny_unknown_fields`) and values that would break vanilla parity (signal cap
@@ -63,6 +64,7 @@ cargo run --release -p horizon-bench -- progression
 cargo run --release -p horizon-bench -- customitems
 cargo run --release -p horizon-bench -- automation
 cargo run --release -p horizon-bench -- ops
+cargo run --release -p horizon-bench -- voice
 ```
 
 The crash test spawns `save_probe`, saves a 500-container region in a loop,
@@ -109,4 +111,9 @@ a reference encoder, deterministic packet bytes/world immutability, combat
 expiry/logout penalties/teleport blocking, permission chat with escaping, and
 pregenerator budget/pause/progress plus scheduler fairness.
 
-See `bench-phase0.txt` … `bench-phase5.txt` for the benchmark output.
+Phase 6 adds 17 tests across `horizon-voice`: protocol/handshake/limits,
+proximity+group routing, session expiry, 20-speaker routing latency, jitter
+reordering, Opus encode/decode, config validation and a real subprocess UDP
+handshake.
+
+See `bench-phase0.txt` … `bench-phase6.txt` for the benchmark output.

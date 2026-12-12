@@ -37,7 +37,7 @@ fn gameplay_flags_default_off_until_accepted() {
     assert!(!rules.phase5.combat_tagging.enabled);
     assert!(!rules.phase5.chat_formatting.enabled);
     assert!(!rules.phase5.chunk_pregenerator.enabled);
-    assert!(!rules.phase6.voice);
+    assert!(!rules.phase6.voice.enabled);
     assert!(!rules.redstone.faster_redstone);
     assert!(!rules.storage.pushable_storage);
 }

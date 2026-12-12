@@ -87,7 +87,9 @@ impl Pregenerator {
             total,
             done,
             remaining: total - done,
-            percent: (done * 100).checked_div(total).map_or(100, |value| value as u8),
+            percent: (done * 100)
+                .checked_div(total)
+                .map_or(100, |value| value as u8),
             paused: self.paused,
         }
     }

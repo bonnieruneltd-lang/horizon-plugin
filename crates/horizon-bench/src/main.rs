@@ -30,6 +30,7 @@ use horizon_progression::{
 };
 use horizon_region::{Scheduler, TaskPriority};
 use horizon_storage::{piston_move, MemoryWorld, PistonMoveRequest, PistonRules, PistonWorld};
+use horizon_voice::{OpusCodec, Packet, VoiceServer};
 use std::hint::black_box;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -83,6 +84,11 @@ fn main() {
         bench_ops();
         return;
     }
+    if std::env::args().any(|argument| argument == "voice") {
+        println!("Horizon phase 6 benchmarks\n");
+        bench_voice();
+        return;
+    }
     println!("Horizon phase 0 benchmarks\n");
 
     bench_nbt();
@@ -98,6 +104,7 @@ fn main() {
     bench_customitems();
     bench_automation();
     bench_ops();
+    bench_voice();
 }
 
 fn bench_nbt() {
@@ -1305,4 +1312,115 @@ fn bench_ops() {
         generator.count,
         pregen_settings.chunks_per_tick
     );
+}
+
+fn bench_voice() {
+    let mut settings = horizon_core::WorldRules::shipped()
+        .expect("shipped config")
+        .phase6
+        .voice;
+    settings.enabled = true;
+    settings.max_speakers = 100_000;
+    settings.proximity_radius = 64.0;
+
+    let mut handshake_server = VoiceServer::new(settings.clone());
+    let handshakes = 10_000u64;
+    let start = Instant::now();
+    for index in 0..handshakes {
+        let addr: std::net::SocketAddr = format!("127.0.0.1:{}", 20_000 + index).parse().unwrap();
+        let packet = Packet::Hello {
+            player_id: index,
+            token: 0,
+            x: 0.0,
+            y: 64.0,
+            z: 0.0,
+            group: 0,
+            capabilities: 1,
+        };
+        black_box(handshake_server.handle(&packet.encode(1), addr, index));
+    }
+    println!(
+        "voice handshake: {:>8.2} k handshakes/s",
+        handshakes as f64 / start.elapsed().as_secs_f64() / 1e3
+    );
+
+    settings.max_speakers = 64;
+    let mut server = VoiceServer::new(settings);
+    let mut speakers = Vec::new();
+    for index in 0..20u16 {
+        let address: std::net::SocketAddr =
+            format!("127.0.0.1:{}", 30_000 + index).parse().unwrap();
+        let packet = Packet::Hello {
+            player_id: u64::from(index),
+            token: 0,
+            x: f32::from(index),
+            y: 64.0,
+            z: 0.0,
+            group: 0,
+            capabilities: 1,
+        };
+        let outputs = server.handle(&packet.encode(1), address, 0);
+        let session = match Packet::decode(&outputs[0].bytes, 1).unwrap() {
+            Packet::Welcome { session, .. } => session,
+            other => panic!("expected welcome, got {other:?}"),
+        };
+        speakers.push((address, session));
+    }
+
+    let frames = 100_000u32;
+    let mut max_latency = std::time::Duration::ZERO;
+    let start = Instant::now();
+    for frame in 0..frames {
+        let (address, session) = speakers[(frame as usize) % speakers.len()];
+        let packet = Packet::Voice {
+            session,
+            sequence: frame,
+            timestamp_ms: frame * 20,
+            group: 0,
+            payload: vec![0x33; 160],
+        };
+        let tick = Instant::now();
+        let outputs = server.handle(&packet.encode(1), address, u64::from(frame));
+        max_latency = max_latency.max(tick.elapsed());
+        black_box(outputs.len());
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "voice routing  : {:>8.2} k frames/s, max {:.3} ms ({:.1} M deliveries/s)",
+        f64::from(frames) / elapsed.as_secs_f64() / 1e3,
+        max_latency.as_secs_f64() * 1e3,
+        (u64::from(frames) * 19) as f64 / elapsed.as_secs_f64() / 1e6
+    );
+
+    if OpusCodec::available() {
+        let mut codec = OpusCodec::new(48_000, 20).expect("opus codec");
+        let pcm: Vec<i16> = (0..codec.frame_size())
+            .map(|index| {
+                let angle = 2.0 * std::f32::consts::PI * 440.0 * index as f32 / 48_000.0;
+                (angle.sin() * 8_000.0) as i16
+            })
+            .collect();
+        let opus_frames = 10_000u32;
+        let start = Instant::now();
+        let mut packet = Vec::new();
+        for _ in 0..opus_frames {
+            packet = codec.encode(&pcm).unwrap();
+        }
+        let encode = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..opus_frames {
+            black_box(codec.decode(&packet).unwrap());
+        }
+        let decode = start.elapsed();
+        let audio_seconds = f64::from(opus_frames) * 0.020;
+        println!(
+            "opus           : {:>8.2} us/encode, {:>8.2} us/decode, {:>6.1}x realtime ({} B)",
+            encode.as_secs_f64() * 1e6 / f64::from(opus_frames),
+            decode.as_secs_f64() * 1e6 / f64::from(opus_frames),
+            audio_seconds / (encode + decode).as_secs_f64(),
+            packet.len()
+        );
+    } else {
+        println!("opus           : libopus unavailable on this host");
+    }
 }
