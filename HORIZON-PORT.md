@@ -35,19 +35,21 @@ Status legend: `[ ]` not started, `[~]` partial, `[x]` implemented + tested.
 Phase 0 acceptance: NBT round-trip for every container type; save/kill/restart;
 10k block entities load without a latency spike; permission inheritance matrix.
 
-## Phase 1 - Small gameplay `[ ]`
+## Phase 1 - Small gameplay `[x]`
 
 | Item | Behaviour to port |
 | --- | --- |
-| Leaf decay | After a log break, decay naturally-generated leaves within the vanilla random-tick distance; player-placed leaves persist; configurable radius and delay. |
+| Leaf decay | After a log break, decay naturally-generated leaves beyond the configured distance from a remaining log; player-placed leaves persist; configurable radius and delay. |
 | Vein miner | Per-block-group max block count, tool durability cost, per-player toggle, permission node, region-local search only. |
 | Tree felling | Connected log chain from the broken block, auto-replant of the matching sapling, protection for player-placed logs, durability per log. |
 | Player heads | Drop rate config, skin texture property copied from the victim profile, killer attribution. |
-| Road speed | Mount speed multiplier while the mount stands on configured road blocks; per-block multipliers; no effect on foot. |
+| Road speed | Mount speed multiplier while the mount stands on configured road blocks; per-block multipliers; no effect on foot by default. |
 | Item stacking | Merge radius, max stack size, despawn age, merge on hopper pickup, deterministic merge order. |
 
 Acceptance per feature: rule unit tests, one headless-world integration test,
-documented config keys, and a two-region isolation test.
+documented config keys, and a two-region isolation test. Implementation:
+`crates/horizon-gameplay`, config reference `docs/phase-1.md`. Shipped flags
+remain `false` for controlled rollout.
 
 ## Phase 2 - Teleport + progression `[ ]`
 

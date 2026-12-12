@@ -16,6 +16,7 @@ horizon-text.workspace = true
 horizon-persistence.workspace = true
 horizon-region.workspace = true
 horizon-storage.workspace = true
+horizon-gameplay.workspace = true
 tempfile.workspace = true
 
 [[bin]]

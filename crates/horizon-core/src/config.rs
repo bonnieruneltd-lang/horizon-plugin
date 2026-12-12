@@ -2,13 +2,14 @@
 //! parsing is strict so a typo can never silently disable a feature.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The shipped defaults, compiled in so a missing file is a startup error
 /// rather than a silent fallback.
 pub const DEFAULT_RULES_TOML: &str = include_str!("../../../data/horizon_world_rules.toml");
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorldRules {
     pub meta: Meta,
@@ -80,15 +81,85 @@ pub struct EconomyConfig {
     pub journal_fsync: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Phase1 {
-    pub leaf_decay: bool,
-    pub vein_miner: bool,
-    pub tree_felling: bool,
-    pub player_heads: bool,
-    pub road_speed: bool,
-    pub item_stacking: bool,
+    pub leaf_decay: LeafDecaySettings,
+    pub vein_miner: VeinMinerSettings,
+    pub tree_felling: TreeFellingSettings,
+    pub player_heads: PlayerHeadSettings,
+    pub road_speed: RoadSpeedSettings,
+    pub item_stacking: ItemStackingSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LeafDecaySettings {
+    pub enabled: bool,
+    /// Maximum distance a leaf may be from a log and still persist.
+    pub max_distance: u8,
+    pub decay_delay_ticks: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VeinMinerSettings {
+    pub enabled: bool,
+    pub max_blocks: usize,
+    pub durability_per_block: u32,
+    pub permission: String,
+    pub groups: BTreeMap<String, VeinGroup>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VeinGroup {
+    pub blocks: Vec<String>,
+    /// Optional per-group cap, falling back to `VeinMinerSettings::max_blocks`.
+    pub max_blocks: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TreeFellingSettings {
+    pub enabled: bool,
+    pub max_logs: usize,
+    pub durability_per_log: u32,
+    pub auto_replant: bool,
+    pub protect_player_placed: bool,
+    pub permission: String,
+    /// Log block id -> sapling block id for auto-replant.
+    pub saplings: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlayerHeadSettings {
+    pub enabled: bool,
+    pub drop_chance_percent: u8,
+    pub looting_bonus_percent: u8,
+    pub require_killer: bool,
+    pub include_texture: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoadSpeedSettings {
+    pub enabled: bool,
+    pub apply_to_foot: bool,
+    pub max_speed_percent: u32,
+    /// Road block id -> speed percent (100 = normal speed).
+    pub blocks: BTreeMap<String, u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemStackingSettings {
+    pub enabled: bool,
+    pub merge_radius: f64,
+    pub max_stack: u32,
+    pub despawn_ticks: u64,
+    pub merge_same_owner_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -263,6 +334,83 @@ impl WorldRules {
             return Err(ConfigError::Invalid(
                 "foundation.save.per_region_files must stay enabled for per-region dirty tracking"
                     .into(),
+            ));
+        }
+        let phase1 = &self.phase1;
+        if phase1.leaf_decay.max_distance == 0 || phase1.leaf_decay.max_distance > 15 {
+            return Err(ConfigError::Invalid(
+                "phase1.leaf_decay.max_distance must be in 1..=15".into(),
+            ));
+        }
+        if phase1.leaf_decay.decay_delay_ticks == 0 {
+            return Err(ConfigError::Invalid(
+                "phase1.leaf_decay.decay_delay_ticks must be > 0".into(),
+            ));
+        }
+        if phase1.vein_miner.max_blocks == 0 || phase1.vein_miner.durability_per_block == 0 {
+            return Err(ConfigError::Invalid(
+                "phase1.vein_miner max_blocks and durability_per_block must be > 0".into(),
+            ));
+        }
+        if phase1.vein_miner.groups.is_empty() {
+            return Err(ConfigError::Invalid(
+                "phase1.vein_miner.groups must not be empty".into(),
+            ));
+        }
+        for (name, group) in &phase1.vein_miner.groups {
+            if group.blocks.is_empty() || group.max_blocks == Some(0) {
+                return Err(ConfigError::Invalid(format!(
+                    "phase1.vein_miner.groups.{name} needs blocks and a positive cap"
+                )));
+            }
+        }
+        if phase1.tree_felling.max_logs == 0 || phase1.tree_felling.durability_per_log == 0 {
+            return Err(ConfigError::Invalid(
+                "phase1.tree_felling max_logs and durability_per_log must be > 0".into(),
+            ));
+        }
+        if phase1.tree_felling.auto_replant && phase1.tree_felling.saplings.is_empty() {
+            return Err(ConfigError::Invalid(
+                "phase1.tree_felling.saplings must not be empty when auto_replant is on".into(),
+            ));
+        }
+        if phase1.player_heads.drop_chance_percent > 100
+            || phase1.player_heads.looting_bonus_percent > 100
+        {
+            return Err(ConfigError::Invalid(
+                "phase1.player_heads percentages must be <= 100".into(),
+            ));
+        }
+        if phase1.road_speed.max_speed_percent < 100 {
+            return Err(ConfigError::Invalid(
+                "phase1.road_speed.max_speed_percent must be >= 100".into(),
+            ));
+        }
+        if phase1
+            .road_speed
+            .blocks
+            .values()
+            .any(|percent| *percent == 0 || *percent > 10_000)
+        {
+            return Err(ConfigError::Invalid(
+                "phase1.road_speed.blocks percentages must be in 1..=10000".into(),
+            ));
+        }
+        if !phase1.item_stacking.merge_radius.is_finite()
+            || phase1.item_stacking.merge_radius <= 0.0
+        {
+            return Err(ConfigError::Invalid(
+                "phase1.item_stacking.merge_radius must be positive and finite".into(),
+            ));
+        }
+        if phase1.item_stacking.max_stack == 0 || phase1.item_stacking.max_stack > 127 {
+            return Err(ConfigError::Invalid(
+                "phase1.item_stacking.max_stack must be in 1..=127".into(),
+            ));
+        }
+        if phase1.item_stacking.despawn_ticks == 0 {
+            return Err(ConfigError::Invalid(
+                "phase1.item_stacking.despawn_ticks must be > 0".into(),
             ));
         }
         Ok(())

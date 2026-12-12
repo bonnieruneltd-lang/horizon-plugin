@@ -7,6 +7,10 @@
 use horizon_blockentity::{BlockEntity, BlockEntityKind, ItemStack};
 use horizon_core::{BlockPos, Direction, RegionId};
 use horizon_economy::Ledger;
+use horizon_gameplay::{
+    fell_tree, mount_speed_percent, plan_leaf_decay, roll_player_head, vein_mine, DroppedStack,
+    GameplayWorld, ItemStacker, PlayerProfile, PlayerSession, TestWorld,
+};
 use horizon_nbt::NbtTag;
 use horizon_permissions::{Group, PermissionNode, PermissionStore, User};
 use horizon_persistence::{atomic_write, RegionStore, Snapshot};
@@ -40,6 +44,11 @@ fn main() {
         bench_pushable_storage();
         return;
     }
+    if std::env::args().any(|argument| argument == "gameplay") {
+        println!("Horizon phase 1 benchmarks\n");
+        bench_gameplay();
+        return;
+    }
     println!("Horizon phase 0 benchmarks\n");
 
     bench_nbt();
@@ -50,6 +59,7 @@ fn main() {
     bench_persistence();
     bench_text();
     bench_pushable_storage();
+    bench_gameplay();
 }
 
 fn bench_nbt() {
@@ -396,4 +406,252 @@ fn bench_pushable_storage() {
         baseline_tick / native_tick,
         (1.0 - native_tick / baseline_tick) * 100.0
     );
+}
+
+fn phase1() -> horizon_core::config::Phase1 {
+    horizon_core::WorldRules::shipped()
+        .expect("shipped config")
+        .phase1
+}
+
+fn bench_player(region: RegionId, permission: &str) -> PlayerSession {
+    PlayerSession::new("bench", region)
+        .with_permission(permission)
+        .with_tool("minecraft:diamond_pickaxe", 1_000_000)
+}
+
+fn bench_leaf() {
+    let mut world = TestWorld::new(8);
+    world.load_region(RegionId(0));
+    let broken = BlockPos::new(0, 64, 0);
+    world.set(broken, "minecraft:oak_log");
+    for dx in -4..=4 {
+        for dy in -4..=4 {
+            for dz in -4..=4 {
+                if dx == 0 && dy == 0 && dz == 0 {
+                    continue;
+                }
+                world.set(broken.offset_by(dx, dy, dz), "minecraft:oak_leaves");
+            }
+        }
+    }
+    world.remove(broken);
+    let mut cfg = phase1().leaf_decay;
+    cfg.enabled = true;
+
+    let iterations = 2_000;
+    let start = Instant::now();
+    for _ in 0..iterations {
+        let plan = plan_leaf_decay(&world, broken, &cfg);
+        black_box(plan.leaves.len());
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "leaf decay     : {:>8.2} us/plan (9^3 canopy, delay {} tick)",
+        elapsed.as_secs_f64() * 1e6 / f64::from(iterations),
+        cfg.decay_delay_ticks
+    );
+}
+
+fn coal_world() -> TestWorld {
+    let mut world = TestWorld::new(8);
+    world.load_region(RegionId(0));
+    let origin = BlockPos::new(0, 64, 0);
+    for dx in 0..4 {
+        for dy in 0..4 {
+            for dz in 0..4 {
+                world.set(origin.offset_by(dx, dy, dz), "minecraft:deepslate_coal_ore");
+            }
+        }
+    }
+    world
+}
+
+fn naive_vein_scan(
+    world: &mut TestWorld,
+    center: BlockPos,
+    cfg: &horizon_core::config::VeinMinerSettings,
+) -> usize {
+    let group = &cfg.groups["coal"];
+    let region = world.region_of(center);
+    let mut mined = 0usize;
+    for dx in -32..32 {
+        for dy in -32..32 {
+            for dz in -32..32 {
+                let pos = center.offset_by(dx, dy, dz);
+                if world.region_of(pos) != region {
+                    continue;
+                }
+                if let Some(id) = world.block_at(pos) {
+                    if group.blocks.iter().any(|block| block == id) {
+                        world.set_block(pos, None);
+                        mined += 1;
+                        if mined >= cfg.max_blocks {
+                            return mined;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    mined
+}
+
+fn bench_vein() {
+    let cfg = {
+        let mut cfg = phase1().vein_miner;
+        cfg.enabled = true;
+        cfg
+    };
+    let iterations = 2_000;
+    let mut elapsed = std::time::Duration::ZERO;
+    for _ in 0..iterations {
+        let mut world = coal_world();
+        let mut player = bench_player(RegionId(0), "horizon.veinminer");
+        let start = Instant::now();
+        let result = vein_mine(&mut world, BlockPos::new(0, 64, 0), &mut player, &cfg).unwrap();
+        elapsed += start.elapsed();
+        debug_assert_eq!(result.blocks.len(), 32);
+    }
+    println!(
+        "vein miner     : {:>8.2} us/vein (BFS, 32 of 64 blocks)",
+        elapsed.as_secs_f64() * 1e6 / f64::from(iterations)
+    );
+
+    let baseline_iterations = 100;
+    let mut baseline = std::time::Duration::ZERO;
+    for _ in 0..baseline_iterations {
+        let mut world = coal_world();
+        let start = Instant::now();
+        let mined = naive_vein_scan(&mut world, BlockPos::new(0, 64, 0), &cfg);
+        baseline += start.elapsed();
+        debug_assert_eq!(mined, 32);
+    }
+    println!(
+        "vein baseline  : {:>8.2} us/vein (naive 64^3 region scan)",
+        baseline.as_secs_f64() * 1e6 / f64::from(baseline_iterations)
+    );
+}
+
+fn tree_world() -> TestWorld {
+    let mut world = TestWorld::new(8);
+    world.load_region(RegionId(0));
+    let base = BlockPos::new(0, 64, 0);
+    for dy in 0..10 {
+        world.set(base.offset_by(0, dy, 0), "minecraft:oak_log");
+    }
+    for branch in 0..6 {
+        world.set(
+            base.offset_by(1 + (branch % 2), 3 + branch, 0),
+            "minecraft:oak_log",
+        );
+    }
+    world
+}
+
+fn bench_tree() {
+    let mut cfg = phase1().tree_felling;
+    cfg.enabled = true;
+    let iterations = 2_000;
+    let mut elapsed = std::time::Duration::ZERO;
+    for _ in 0..iterations {
+        let mut world = tree_world();
+        let mut player = bench_player(RegionId(0), "horizon.treefelling");
+        let start = Instant::now();
+        let result = fell_tree(&mut world, BlockPos::new(0, 64, 0), &mut player, &cfg).unwrap();
+        elapsed += start.elapsed();
+        debug_assert!(!result.logs.is_empty());
+    }
+    println!(
+        "tree felling   : {:>8.2} us/tree (16 logs, replant)",
+        elapsed.as_secs_f64() * 1e6 / f64::from(iterations)
+    );
+}
+
+fn bench_heads() {
+    let mut cfg = phase1().player_heads;
+    cfg.enabled = true;
+    let victim = PlayerProfile {
+        uuid: "00112233-4455-6677-8899-aabbccddeeff".to_string(),
+        name: "Victim".to_string(),
+        skin: Some(horizon_gameplay::SkinTexture {
+            value: "dGV4dHVyZQ==".to_string(),
+            signature: Some("c2lnbmF0dXJl".to_string()),
+        }),
+    };
+    let killer = PlayerProfile {
+        uuid: "ffeeddcc-bbaa-9988-7766-554433221100".to_string(),
+        name: "Killer".to_string(),
+        skin: None,
+    };
+    let iterations = 1_000_000u32;
+    let start = Instant::now();
+    let mut drops = 0usize;
+    for roll in 0..iterations {
+        if roll_player_head(&cfg, &victim, Some(&killer), 0, (roll % 100) as u8).is_some() {
+            drops += 1;
+        }
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "player heads   : {:>8.2} M rolls/s ({} heads)",
+        f64::from(iterations) / elapsed.as_secs_f64() / 1e6,
+        drops
+    );
+}
+
+fn bench_roads() {
+    let mut world = TestWorld::new(8);
+    world.load_region(RegionId(0));
+    let mount = BlockPos::new(0, 64, 0);
+    world.set(BlockPos::new(0, 63, 0), "minecraft:gold_block");
+    let mut cfg = phase1().road_speed;
+    cfg.enabled = true;
+    let iterations = 1_000_000u32;
+    let start = Instant::now();
+    let mut total = 0u64;
+    for _ in 0..iterations {
+        total += u64::from(mount_speed_percent(&world, mount, true, &cfg));
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "road speed     : {:>8.2} M lookups/s (checksum {})",
+        f64::from(iterations) / elapsed.as_secs_f64() / 1e6,
+        total
+    );
+}
+
+fn bench_stacking() {
+    let mut cfg = phase1().item_stacking;
+    cfg.enabled = true;
+    let mut stacker = ItemStacker::new();
+    let iterations = 100_000u32;
+    let start = Instant::now();
+    for index in 0..iterations {
+        let pos = BlockPos::new(0, 64, 0).offset_by(i32::from((index % 3) as u8) - 1, 0, 0);
+        stacker.spawn(
+            DroppedStack::new("minecraft:diamond", 1),
+            pos,
+            RegionId(0),
+            Some("bench"),
+            u64::from(index),
+            &cfg,
+        );
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "item stacking  : {:>8.2} M spawns/s ({} drops after {} spawns)",
+        f64::from(iterations) / elapsed.as_secs_f64() / 1e6,
+        stacker.len(),
+        iterations
+    );
+}
+
+fn bench_gameplay() {
+    bench_leaf();
+    bench_vein();
+    bench_tree();
+    bench_heads();
+    bench_roads();
+    bench_stacking();
 }
