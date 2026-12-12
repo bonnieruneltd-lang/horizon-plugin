@@ -91,11 +91,18 @@ Implementation: `crates/horizon-automation`, config reference
 cursor; a versioned snapshot rebuilds everything on load. Auto-mines buffer
 overflow instead of dropping items. Shipped flags remain `false` for rollout.
 
-## Phase 5 - Ops/security `[ ]`
+## Phase 5 - Ops/security `[x]`
 
 Packet-level ore obfuscation in the chunk encoder (never mutate world blocks),
 combat tagging with logout penalty, permission-driven chat formatting, chunk
 pregenerator with pause/resume/progress.
+
+Implementation: `crates/horizon-ops`, config reference `docs/phase-5.md`.
+Obfuscation emits a deterministic palette/indices section for cave and light
+modes; the world is read-only. Combat tags carry logout and teleport penalties;
+chat prefixes/suffixes come from the permission store and user text is escaped;
+the pregenerator processes a bounded slice per tick and yields to gameplay.
+Shipped flags remain `false` for rollout.
 
 ## Phase 6 - Voice `[ ]`
 

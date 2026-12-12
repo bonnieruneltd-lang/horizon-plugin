@@ -288,11 +288,58 @@ sorting_enabled = true
 misc_fallback = true
 max_chests_per_network = 4096
 
-[phase5]
-ore_obfuscation = false
-combat_tagging = false
-chat_formatting = false
-chunk_pregenerator = false
+[phase5.ore_obfuscation]
+enabled = false
+mode = "cave"
+hidden_blocks = [
+    "minecraft:coal_ore",
+    "minecraft:deepslate_coal_ore",
+    "minecraft:iron_ore",
+    "minecraft:deepslate_iron_ore",
+    "minecraft:copper_ore",
+    "minecraft:deepslate_copper_ore",
+    "minecraft:gold_ore",
+    "minecraft:deepslate_gold_ore",
+    "minecraft:redstone_ore",
+    "minecraft:deepslate_redstone_ore",
+    "minecraft:lapis_ore",
+    "minecraft:deepslate_lapis_ore",
+    "minecraft:diamond_ore",
+    "minecraft:deepslate_diamond_ore",
+    "minecraft:emerald_ore",
+    "minecraft:deepslate_emerald_ore",
+    "minecraft:nether_quartz_ore",
+    "minecraft:ancient_debris",
+]
+replacements = [
+    "minecraft:stone",
+    "minecraft:deepslate",
+    "minecraft:andesite",
+    "minecraft:tuff",
+    "minecraft:diorite",
+    "minecraft:granite",
+]
+cave_radius = 1
+light_threshold = 8
+seed = 1337
+
+[phase5.combat_tagging]
+enabled = false
+tag_duration_ticks = 300
+logout_penalty = "drop_and_kill"
+prevent_teleport = true
+xp_loss_percent = 50
+
+[phase5.chat_formatting]
+enabled = false
+format = "{prefix}{name}{suffix}: {message}"
+max_length = 256
+
+[phase5.chunk_pregenerator]
+enabled = false
+chunks_per_tick = 4
+radius_chunks = 8
+pause_when_players_online = true
 
 [phase6]
 voice = false

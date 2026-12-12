@@ -18,6 +18,10 @@ use horizon_gameplay::{
     GameplayWorld, ItemStacker, PlayerProfile, PlayerSession, TestWorld,
 };
 use horizon_nbt::NbtTag;
+use horizon_ops::{
+    encode_section, ChatFormatter, ChatIdentity, ChunkGenerator, ChunkPos, ChunkWorld,
+    CombatTagService, Pregenerator,
+};
 use horizon_permissions::{Group, PermissionNode, PermissionStore, User};
 use horizon_persistence::{atomic_write, RegionStore, Snapshot};
 use horizon_progression::{
@@ -74,6 +78,11 @@ fn main() {
         bench_automation();
         return;
     }
+    if std::env::args().any(|argument| argument == "ops") {
+        println!("Horizon phase 5 benchmarks\n");
+        bench_ops();
+        return;
+    }
     println!("Horizon phase 0 benchmarks\n");
 
     bench_nbt();
@@ -88,6 +97,7 @@ fn main() {
     bench_progression();
     bench_customitems();
     bench_automation();
+    bench_ops();
 }
 
 fn bench_nbt() {
@@ -1130,5 +1140,169 @@ fn bench_automation() {
         "auto-mine      : {:>8.2} us/cycle, {} blocks mined",
         elapsed.as_secs_f64() * 1e6 / f64::from(cycles),
         mine.mined_total
+    );
+}
+
+struct BenchGenerator {
+    count: u64,
+}
+
+impl ChunkGenerator for BenchGenerator {
+    fn generate(&mut self, _chunk: ChunkPos) -> Result<(), String> {
+        self.count += 1;
+        Ok(())
+    }
+}
+
+/// Flat 16^3 section, like a real chunk encoder input. Outside the section is
+/// air; this benchmark measures encoder overhead rather than test-map lookup.
+struct FlatSection {
+    origin: BlockPos,
+    blocks: Vec<Option<String>>,
+    light: Vec<u8>,
+}
+
+impl FlatSection {
+    fn new(origin: BlockPos) -> Self {
+        Self {
+            origin,
+            blocks: vec![None; 4096],
+            light: vec![0; 4096],
+        }
+    }
+
+    fn set(&mut self, x: usize, y: usize, z: usize, id: &str, light: u8) {
+        let index = y * 256 + z * 16 + x;
+        self.blocks[index] = Some(id.to_string());
+        self.light[index] = light;
+    }
+}
+
+impl ChunkWorld for FlatSection {
+    fn block(&self, pos: BlockPos) -> Option<&str> {
+        let x = pos.x - self.origin.x;
+        let y = pos.y - self.origin.y;
+        let z = pos.z - self.origin.z;
+        if !(0..16).contains(&x) || !(0..16).contains(&y) || !(0..16).contains(&z) {
+            return None;
+        }
+        self.blocks[(y * 256 + z * 16 + x) as usize].as_deref()
+    }
+
+    fn light(&self, pos: BlockPos) -> u8 {
+        let x = pos.x - self.origin.x;
+        let y = pos.y - self.origin.y;
+        let z = pos.z - self.origin.z;
+        if !(0..16).contains(&x) || !(0..16).contains(&y) || !(0..16).contains(&z) {
+            return 0;
+        }
+        self.light[(y * 256 + z * 16 + x) as usize]
+    }
+}
+
+fn bench_ops() {
+    let phase5 = horizon_core::WorldRules::shipped()
+        .expect("shipped config")
+        .phase5;
+    let mut obfuscation = phase5.ore_obfuscation.clone();
+    obfuscation.enabled = true;
+
+    let origin = BlockPos::new(0, 0, 0);
+    let mut world = FlatSection::new(origin);
+    for x in 0..16 {
+        for y in 0..16 {
+            for z in 0..16 {
+                let id = if (x * 5 + y * 3 + z) % 17 == 0 {
+                    "minecraft:diamond_ore"
+                } else {
+                    "minecraft:stone"
+                };
+                world.set(
+                    x as usize,
+                    y as usize,
+                    z as usize,
+                    id,
+                    ((x + y + z) % 16) as u8,
+                );
+            }
+        }
+    }
+    let iterations = 1_000u32;
+    let start = Instant::now();
+    let mut section = None;
+    for _ in 0..iterations {
+        section = Some(encode_section(&world, origin, &obfuscation));
+    }
+    let elapsed = start.elapsed();
+    let section = section.unwrap();
+    println!(
+        "obfuscation    : {:>8.2} us/section (cave, {} hidden, {} KiB packet)",
+        elapsed.as_secs_f64() * 1e6 / f64::from(iterations),
+        section.obfuscated,
+        section.packet_bytes().len() / 1024
+    );
+
+    let mut light = obfuscation.clone();
+    light.mode = horizon_core::config::ObfuscationMode::Light;
+    let start = Instant::now();
+    for _ in 0..iterations {
+        black_box(encode_section(&world, origin, &light).obfuscated);
+    }
+    println!(
+        "obfuscation    : {:>8.2} us/section (light)",
+        start.elapsed().as_secs_f64() * 1e6 / f64::from(iterations)
+    );
+
+    let mut combat_settings = phase5.combat_tagging.clone();
+    combat_settings.enabled = true;
+    let mut combat = CombatTagService::new();
+    let tag_iterations = 1_000_000u64;
+    let start = Instant::now();
+    for tick in 0..tag_iterations {
+        combat.tag("alice", "bob", tick, &combat_settings).unwrap();
+    }
+    println!(
+        "combat tag     : {:>8.2} M tags/s",
+        tag_iterations as f64 / start.elapsed().as_secs_f64() / 1e6
+    );
+
+    let mut chat_settings = phase5.chat_formatting.clone();
+    chat_settings.enabled = true;
+    let identity = ChatIdentity {
+        name: "Alice".into(),
+        prefix: Some("<gold>[Admin]</gold>".into()),
+        suffix: Some("<gray>»</gray>".into()),
+    };
+    let chat_iterations = 100_000u32;
+    let start = Instant::now();
+    for _ in 0..chat_iterations {
+        black_box(
+            ChatFormatter
+                .format(&identity, "hello world", &chat_settings)
+                .unwrap(),
+        );
+    }
+    println!(
+        "chat format    : {:>8.2} k messages/s",
+        f64::from(chat_iterations) / start.elapsed().as_secs_f64() / 1e3
+    );
+
+    let mut pregen_settings = phase5.chunk_pregenerator.clone();
+    pregen_settings.enabled = true;
+    pregen_settings.chunks_per_tick = 1_000;
+    let chunks: Vec<ChunkPos> = (0..1_000_000)
+        .map(|index| ChunkPos::new(index, 0))
+        .collect();
+    let mut pregen = Pregenerator::new(RegionId(0), chunks);
+    let mut generator = BenchGenerator { count: 0 };
+    let start = Instant::now();
+    while !pregen.is_finished() {
+        pregen.tick(&mut generator, &pregen_settings).unwrap();
+    }
+    println!(
+        "pregenerator   : {:>8.2} M chunks/s ({} chunks, budget {})",
+        generator.count as f64 / start.elapsed().as_secs_f64() / 1e6,
+        generator.count,
+        pregen_settings.chunks_per_tick
     );
 }

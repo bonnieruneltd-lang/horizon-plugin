@@ -20,6 +20,7 @@ horizon-gameplay.workspace = true
 horizon-progression.workspace = true
 horizon-customitems.workspace = true
 horizon-automation.workspace = true
+horizon-ops.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 

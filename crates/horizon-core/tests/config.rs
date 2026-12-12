@@ -33,10 +33,10 @@ fn gameplay_flags_default_off_until_accepted() {
     assert!(!rules.phase4.gui_spawners.enabled);
     assert!(!rules.phase4.auto_mines.enabled);
     assert!(!rules.phase4.storage_networks.enabled);
-    assert!(!rules.phase5.ore_obfuscation);
-    assert!(!rules.phase5.combat_tagging);
-    assert!(!rules.phase5.chat_formatting);
-    assert!(!rules.phase5.chunk_pregenerator);
+    assert!(!rules.phase5.ore_obfuscation.enabled);
+    assert!(!rules.phase5.combat_tagging.enabled);
+    assert!(!rules.phase5.chat_formatting.enabled);
+    assert!(!rules.phase5.chunk_pregenerator.enabled);
     assert!(!rules.phase6.voice);
     assert!(!rules.redstone.faster_redstone);
     assert!(!rules.storage.pushable_storage);
