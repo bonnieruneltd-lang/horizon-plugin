@@ -48,9 +48,15 @@ layer is incomplete.
 
 ## First milestones (see docs/server-integration-plan.md)
 
-1. **I0** binary/config/tokio runtime/scheduler lifecycle; status ping.
-2. **I1** handshake + status JSON; packet codec fuzz tests.
-3. **I2** login/play join, chunk streaming, basic block registry.
+1. **I0** binary/config/tokio runtime/scheduler lifecycle; status ping —
+   handshake, status request/JSON and the ping/pong `long` echo; ids are
+   state-scoped, so cite ADR-0001 I0 item 3 and let the codec goldens own the
+   table (no numeric ids in prose); packet codec primitives.
+2. **I1** login/play state machine, compression, keep-alive, disconnect, and
+   malformed VarInt/packet handling; packet codec fuzz tests. The status ping
+   belongs to I0 and is not reopened here.
+3. **I2** world join — player join/leave after the state machine, chunk view
+   streaming, basic block registry.
 4. **I3** world model + block entities + inventory; save/restart.
 5. **I4** command dispatcher + permissions; `/help`, `/tp`, `/say`.
 6. **I5** adapters for storage, redstone, gameplay, teleport services.

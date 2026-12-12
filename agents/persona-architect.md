@@ -16,8 +16,9 @@ and it never overrides a shared rule.
 - Persona/voice sections and the personality matrix: you draft the roster row,
   the matrix row and the voice text; the lead developer owns AGENTS.md and
   applies them.
-- Prompt templates and versioning: persona id, version, changelog, intended model
-  class and evaluation notes.
+- Prompt templates and versioning under `prompts/**`: the agent brief contract
+  (`prompts/TEMPLATE.md`), persona id, version, changelog, intended model class
+  and evaluation notes.
 - Persona evaluation and red-team: dry-run scenarios that prove an agent asks for
   evidence, refuses unsafe shortcuts and stays inside its file ownership.
 - Onboarding briefs for new agents, and the roster-parity checks below.
