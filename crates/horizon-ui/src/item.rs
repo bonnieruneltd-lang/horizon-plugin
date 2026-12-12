@@ -69,6 +69,12 @@ pub trait ItemNames {
     fn name_of(&self, item_id: i32) -> Option<&str>;
 }
 
+/// Resolves a namespaced item id to its 1.20.1 numeric registry id, for building
+/// clientbound slot payloads. Same registry as [`ItemNames`].
+pub trait ItemIds {
+    fn id_of(&self, id: &str) -> Option<i32>;
+}
+
 /// An item as protocol 763 actually transmits it: numeric registry id, count
 /// and optional NBT. `name` travels alongside for identity and plain text and
 /// is never written to the wire.

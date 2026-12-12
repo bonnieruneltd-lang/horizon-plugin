@@ -36,9 +36,10 @@ pub use display::{
     TabEntry, TabList, TabListUiError, Title,
 };
 pub use item::{
-    canonical_nbt, identity_hash, identity_hash_hex, ItemIdentity, ItemNames, SlotStack, MAX_STACK,
+    canonical_nbt, identity_hash, identity_hash_hex, ItemIdentity, ItemIds, ItemNames, SlotStack,
+    MAX_STACK,
 };
-pub use menu::{MenuSlot, MenuType, MenuWindow};
+pub use menu::{MenuSlot, MenuSlotUpdate, MenuType, MenuUpdate, MenuUpdateError, MenuWindow};
 pub use pack::{
     PackPrompt, PackRepublish, PackResponse, PackResponseStatus, PackSession, PackStatus,
     PackUiError,

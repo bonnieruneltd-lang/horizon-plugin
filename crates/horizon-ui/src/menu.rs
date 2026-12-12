@@ -7,10 +7,12 @@
 //! by the integrator when it builds the window.
 
 use crate::chat::ChatLine;
-use crate::item::{identity_hash, ItemIdentity};
+use crate::click::ClickOutcome;
+use crate::item::{identity_hash, ItemIdentity, ItemIds};
 use crate::proto::PayloadWriter;
 use horizon_blockentity::ItemStack;
 use horizon_nbt::NbtTag;
+use thiserror::Error;
 
 /// `minecraft:menu` registry ids for 1.20.1 (`Inventory` page, wiki.vg).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -259,6 +261,214 @@ impl MenuWindow {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum MenuUpdateError {
+    #[error("no 1.20.1 registry id for item `{0}`")]
+    UnknownItem(String),
+    #[error("slot {slot} is outside the {size}-slot window")]
+    SlotOutOfBounds { slot: u16, size: usize },
+    #[error("stack count {0} cannot be sent in a slot")]
+    InvalidCount(u8),
+    #[error("click plan is for window {actual}, but window {expected} is open")]
+    WindowMismatch { expected: i32, actual: i32 },
+    #[error("click plan uses state {actual}, but the window is at state {expected}")]
+    StateMismatch { expected: i32, actual: i32 },
+}
+
+/// One minimal slot update to send after a click.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuSlotUpdate {
+    pub slot: u16,
+    pub payload: Vec<u8>,
+}
+
+/// The next window snapshot plus what the client must be told.
+///
+/// `window` is authoritative: store it, send `payloads()` through the I1 frame
+/// writer and nothing else. `Rejected` clicks produce an empty update.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MenuUpdate {
+    pub window: MenuWindow,
+    /// Full `Set Container Content` payload when the client must resync.
+    pub content: Option<Vec<u8>>,
+    pub slot_updates: Vec<MenuSlotUpdate>,
+    /// `Set Container Slot` payload for the cursor (window -1, slot -1).
+    pub cursor: Option<Vec<u8>>,
+    pub close: bool,
+}
+
+impl MenuUpdate {
+    /// Ordered payloads: full content first (resync), then minimal slot
+    /// updates, then the cursor, then the close packet.
+    pub fn payloads(&self) -> Vec<Vec<u8>> {
+        let mut out = Vec::with_capacity(2 + self.slot_updates.len());
+        if let Some(content) = &self.content {
+            out.push(content.clone());
+        }
+        out.extend(
+            self.slot_updates
+                .iter()
+                .map(|update| update.payload.clone()),
+        );
+        if let Some(cursor) = &self.cursor {
+            out.push(cursor.clone());
+        }
+        if self.close {
+            out.push(self.window.encode_close());
+        }
+        out
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.content.is_none()
+            && self.slot_updates.is_empty()
+            && self.cursor.is_none()
+            && !self.close
+    }
+}
+
 fn window_byte(window_id: i32) -> u8 {
     window_id.clamp(0, 255) as u8
+}
+
+impl MenuWindow {
+    /// Applies a validated click plan and returns the next snapshot with the
+    /// payloads that bring the client in line.
+    ///
+    /// A plan for another window or state is refused: applying a stale plan is
+    /// how duplications happen, so the caller must re-resolve instead.
+    /// `cursor` is the server's current carried stack and is used when the plan
+    /// asks for a resync; an `Applied` plan supplies its own cursor.
+    pub fn apply(
+        &self,
+        outcome: &ClickOutcome,
+        ids: &dyn ItemIds,
+        cursor: Option<&ItemStack>,
+    ) -> Result<MenuUpdate, MenuUpdateError> {
+        match outcome {
+            ClickOutcome::Applied {
+                window_id,
+                state_id,
+                changes,
+                carried_after,
+            } => {
+                if *window_id != self.window_id {
+                    return Err(MenuUpdateError::WindowMismatch {
+                        expected: self.window_id,
+                        actual: *window_id,
+                    });
+                }
+                if *state_id != self.state_id {
+                    return Err(MenuUpdateError::StateMismatch {
+                        expected: self.state_id,
+                        actual: *state_id,
+                    });
+                }
+                let mut next = self.clone();
+                next.state_id = state_id.saturating_add(1);
+                for change in changes {
+                    let index = change.slot as usize;
+                    if index >= next.slots.len() {
+                        return Err(MenuUpdateError::SlotOutOfBounds {
+                            slot: change.slot,
+                            size: next.slots.len(),
+                        });
+                    }
+                    next.slots[index] = menu_slot(index, change.after.as_ref(), ids)?;
+                }
+                let mut slot_updates = Vec::with_capacity(changes.len());
+                for change in changes {
+                    let payload = next.encode_slot(change.slot as usize).ok_or(
+                        MenuUpdateError::SlotOutOfBounds {
+                            slot: change.slot,
+                            size: next.slots.len(),
+                        },
+                    )?;
+                    slot_updates.push(MenuSlotUpdate {
+                        slot: change.slot,
+                        payload,
+                    });
+                }
+                let cursor = next.encode_cursor_payload(carried_after.as_ref(), ids)?;
+                Ok(MenuUpdate {
+                    window: next,
+                    content: None,
+                    slot_updates,
+                    cursor: Some(cursor),
+                    close: false,
+                })
+            }
+            ClickOutcome::Resync { new_state_id } => {
+                let mut next = self.clone();
+                next.state_id = *new_state_id;
+                Ok(MenuUpdate {
+                    window: next.clone(),
+                    content: Some(next.encode_container_content()),
+                    slot_updates: Vec::new(),
+                    cursor: Some(next.encode_cursor_payload(cursor, ids)?),
+                    close: false,
+                })
+            }
+            ClickOutcome::Closed => Ok(MenuUpdate {
+                window: self.clone(),
+                content: None,
+                slot_updates: Vec::new(),
+                cursor: None,
+                close: true,
+            }),
+            ClickOutcome::Rejected(_) => Ok(MenuUpdate {
+                window: self.clone(),
+                content: None,
+                slot_updates: Vec::new(),
+                cursor: None,
+                close: false,
+            }),
+        }
+    }
+
+    /// Set Container Slot payload for the cursor (`window -1`, `slot -1`).
+    pub fn encode_cursor_payload(
+        &self,
+        cursor: Option<&ItemStack>,
+        ids: &dyn ItemIds,
+    ) -> Result<Vec<u8>, MenuUpdateError> {
+        let mut writer = PayloadWriter::with_capacity(16);
+        writer.i8(-1);
+        writer.var_int(self.state_id);
+        writer.i16(-1);
+        match cursor {
+            None => writer.slot(0, 0, None),
+            Some(stack) => {
+                let item_id = slot_item_id(stack, ids)?;
+                writer.slot(item_id, stack.count, stack.tag.as_ref());
+            }
+        }
+        Ok(writer.into_vec())
+    }
+}
+
+fn menu_slot(
+    index: usize,
+    stack: Option<&ItemStack>,
+    ids: &dyn ItemIds,
+) -> Result<MenuSlot, MenuUpdateError> {
+    match stack {
+        None => Ok(MenuSlot::empty(index.min(u16::MAX as usize) as u16)),
+        Some(stack) => {
+            let item_id = slot_item_id(stack, ids)?;
+            Ok(MenuSlot::from_stack(
+                index.min(u16::MAX as usize) as u16,
+                stack,
+                item_id,
+            ))
+        }
+    }
+}
+
+fn slot_item_id(stack: &ItemStack, ids: &dyn ItemIds) -> Result<i32, MenuUpdateError> {
+    if stack.count == 0 || stack.count > 127 {
+        return Err(MenuUpdateError::InvalidCount(stack.count));
+    }
+    ids.id_of(&stack.id)
+        .ok_or_else(|| MenuUpdateError::UnknownItem(stack.id.clone()))
 }
