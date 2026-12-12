@@ -13,7 +13,7 @@ use horizon_text::Component;
 use horizon_ui::{
     clientbound, serverbound, ActionBar, BossBar, BossBarColor, BossBarDivision, ChatLine,
     ClickWindow, GameMode, MenuSlot, MenuType, MenuWindow, PackPrompt, PackRepublish, ScoreEntry,
-    Scoreboard, ScoreboardPosition, SlotStack, TabEntry, TabList, Title,
+    Scoreboard, ScoreboardPosition, SlotStack, TabEntry, TabList, TabListUiError, Title,
 };
 
 #[test]
@@ -37,6 +37,8 @@ fn protocol_ids_are_the_documented_1_20_1_values() {
     assert_eq!(clientbound::SET_TITLE_ANIMATION_TIMES, 0x60);
     assert_eq!(clientbound::SYSTEM_CHAT_MESSAGE, 0x64);
     assert_eq!(clientbound::SET_TAB_LIST_HEADER_AND_FOOTER, 0x65);
+    assert_eq!(clientbound::PLAYER_INFO_REMOVE, 0x39);
+    assert_eq!(clientbound::PLAYER_INFO_UPDATE, 0x3A);
 }
 
 #[test]
@@ -311,4 +313,82 @@ impl horizon_ui::ItemNames for Names {
             _ => None,
         }
     }
+}
+
+fn uuid_from(start: u8) -> [u8; 16] {
+    let mut out = [0u8; 16];
+    for (index, byte) in out.iter_mut().enumerate() {
+        *byte = start.wrapping_add(index as u8);
+    }
+    out
+}
+
+#[test]
+fn tab_list_player_info_and_remove_payloads_match_fixtures() {
+    let list =
+        TabList::new(ChatLine::text("Horizon"), ChatLine::text("online: 2")).with_entries(vec![
+            TabEntry::new("Alice", 42, GameMode::Survival)
+                .with_uuid(uuid_from(0))
+                .with_display_name(ChatLine::text("Alice")),
+            TabEntry::new("Bob", 7, GameMode::Creative)
+                .with_uuid(uuid_from(16))
+                .with_listed(false),
+        ]);
+    let payload = list.encode_entries_payload().expect("payload");
+    assert_eq!(
+        encode_hex(&payload),
+        encode_hex(&fixture("tab_list_player_info"))
+    );
+    // Actions: add player | game mode | listed | latency | display name.
+    assert_eq!(payload[0], 0x3D);
+
+    let plain = list.to_plain();
+    assert!(plain.contains("Alice (42 ms, survival)"), "{plain}");
+    assert!(plain.contains("Bob (7 ms, creative, unlisted)"), "{plain}");
+
+    assert_eq!(
+        TabList::encode_remove_payload(&[uuid_from(0), uuid_from(16)]),
+        fixture("tab_list_remove")
+    );
+}
+
+#[test]
+fn player_info_without_display_names_drops_that_action() {
+    let list =
+        TabList::new(ChatLine::text("Horizon"), ChatLine::text("online: 1")).with_entries(vec![
+            TabEntry::new("Carol", 5, GameMode::Adventure).with_uuid(uuid_from(32)),
+        ]);
+    let payload = list.encode_entries_payload().expect("payload");
+    assert_eq!(
+        encode_hex(&payload),
+        encode_hex(&fixture("tab_list_player_info_no_display"))
+    );
+    assert_eq!(payload[0], 0x1D);
+
+    let renamed =
+        TabList::new(ChatLine::text("h"), ChatLine::text("f")).with_entries(vec![TabEntry::new(
+            "alice",
+            0,
+            GameMode::Survival,
+        )
+        .with_uuid(uuid_from(0))
+        .with_display_name(ChatLine::text("Alice"))]);
+    assert!(renamed.to_plain().contains(", profile alice)"));
+}
+
+#[test]
+fn tab_entries_without_a_uuid_are_refused_not_hidden() {
+    let list = TabList::new(ChatLine::text("h"), ChatLine::text("f"))
+        .with_entries(vec![TabEntry::new("Alice", 1, GameMode::Survival)]);
+    assert_eq!(
+        list.encode_entries_payload(),
+        Err(TabListUiError::MissingUuid("Alice".to_string()))
+    );
+
+    let empty = TabList::new(ChatLine::text("h"), ChatLine::text("f"));
+    assert_eq!(
+        empty.encode_entries_payload().expect("empty"),
+        vec![0x1D, 0x00]
+    );
+    assert_eq!(TabList::encode_remove_payload(&[]), vec![0x00]);
 }

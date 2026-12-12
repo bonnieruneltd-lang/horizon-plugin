@@ -6,6 +6,7 @@
 
 use crate::chat::ChatLine;
 use crate::proto::{PayloadWriter, MAX_NAME_BYTES, MAX_SCORE_HOLDER_BYTES};
+use thiserror::Error;
 
 /// 1.20.1 game mode as shown in the player list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,14 +37,21 @@ impl GameMode {
     }
 }
 
-/// One tab-list row. Rendering the row itself is the integrator's player-info
-/// path; the model keeps the state so the plain fallback matches what the
-/// player sees.
+/// One tab-list row.
+///
+/// `uuid` is required to encode the player-info payload: the client keys rows by
+/// UUID, so an entry without one cannot be rendered and is reported as an error
+/// instead of silently hiding a player.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TabEntry {
     pub name: String,
     pub latency_ms: i32,
     pub game_mode: GameMode,
+    pub uuid: Option<[u8; 16]>,
+    /// Optional display name shown instead of `name`.
+    pub display_name: Option<ChatLine>,
+    /// `false` keeps the player online but hidden from the list.
+    pub listed: bool,
 }
 
 impl TabEntry {
@@ -52,8 +60,32 @@ impl TabEntry {
             name: name.into(),
             latency_ms,
             game_mode,
+            uuid: None,
+            display_name: None,
+            listed: true,
         }
     }
+
+    pub fn with_uuid(mut self, uuid: [u8; 16]) -> Self {
+        self.uuid = Some(uuid);
+        self
+    }
+
+    pub fn with_display_name(mut self, display_name: ChatLine) -> Self {
+        self.display_name = Some(display_name);
+        self
+    }
+
+    pub fn with_listed(mut self, listed: bool) -> Self {
+        self.listed = listed;
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum TabListUiError {
+    #[error("tab entry `{0}` has no UUID and cannot be sent in Player Info Update")]
+    MissingUuid(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,14 +115,83 @@ impl TabList {
             self.header.plain, self.footer.plain
         );
         for entry in &self.entries {
+            let shown = entry
+                .display_name
+                .as_ref()
+                .map(|line| line.plain.as_str())
+                .unwrap_or(entry.name.as_str());
             out.push_str(&format!(
-                "\n{} ({} ms, {})",
-                entry.name,
+                "\n{} ({} ms, {}",
+                shown,
                 entry.latency_ms,
                 entry.game_mode.as_str()
             ));
+            if shown != entry.name {
+                out.push_str(&format!(", profile {}", entry.name));
+            }
+            if !entry.listed {
+                out.push_str(", unlisted");
+            }
+            out.push(')');
         }
         out
+    }
+
+    /// Player Info Update payload (`0x3A`) for every entry.
+    ///
+    /// Actions sent: add player (`0x01`), game mode, listed, latency and — only
+    /// when at least one row has one — display name. Profile properties (skin
+    /// blobs) are join-path data and are sent as an empty array. An entry
+    /// without a UUID is an error, never a silently omitted player.
+    pub fn encode_entries_payload(&self) -> Result<Vec<u8>, TabListUiError> {
+        const ADD_PLAYER: u8 = 0x01;
+        const GAME_MODE: u8 = 0x04;
+        const LISTED: u8 = 0x08;
+        const LATENCY: u8 = 0x10;
+        const DISPLAY_NAME: u8 = 0x20;
+
+        let has_display_name = self
+            .entries
+            .iter()
+            .any(|entry| entry.display_name.is_some());
+        let mut actions = ADD_PLAYER | GAME_MODE | LISTED | LATENCY;
+        if has_display_name {
+            actions |= DISPLAY_NAME;
+        }
+        let mut writer = PayloadWriter::with_capacity(self.entries.len() * 64 + 8);
+        writer.u8(actions);
+        writer.var_int(self.entries.len() as i32);
+        for entry in &self.entries {
+            let uuid = entry
+                .uuid
+                .ok_or_else(|| TabListUiError::MissingUuid(entry.name.clone()))?;
+            writer.uuid(uuid);
+            writer.string_limited(&entry.name, MAX_NAME_BYTES);
+            writer.var_int(0);
+            writer.var_int(i32::from(entry.game_mode.id()));
+            writer.bool(entry.listed);
+            writer.var_int(entry.latency_ms.max(0));
+            if has_display_name {
+                match &entry.display_name {
+                    Some(line) => {
+                        writer.bool(true);
+                        writer.chat(&line.json);
+                    }
+                    None => writer.bool(false),
+                }
+            }
+        }
+        Ok(writer.into_vec())
+    }
+
+    /// Player Info Remove payload (`0x39`).
+    pub fn encode_remove_payload(uuids: &[[u8; 16]]) -> Vec<u8> {
+        let mut writer = PayloadWriter::with_capacity(uuids.len() * 16 + 4);
+        writer.var_int(uuids.len() as i32);
+        for uuid in uuids {
+            writer.uuid(*uuid);
+        }
+        writer.into_vec()
     }
 
     /// Set Tab List Header And Footer payload (`0x65`).

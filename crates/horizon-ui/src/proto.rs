@@ -52,6 +52,10 @@ pub mod clientbound {
     pub const SYSTEM_CHAT_MESSAGE: i32 = 0x64;
     /// Set Tab List Header And Footer — `0x65`.
     pub const SET_TAB_LIST_HEADER_AND_FOOTER: i32 = 0x65;
+    /// Player Info Remove — `0x39`.
+    pub const PLAYER_INFO_REMOVE: i32 = 0x39;
+    /// Player Info Update — `0x3A`.
+    pub const PLAYER_INFO_UPDATE: i32 = 0x3A;
 }
 
 /// Serverbound play packet ids (protocol 763).

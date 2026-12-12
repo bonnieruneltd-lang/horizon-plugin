@@ -33,7 +33,7 @@ pub use click::{
 pub use custom::{CustomItemView, CustomItemViewError};
 pub use display::{
     BossBar, BossBarColor, BossBarDivision, GameMode, ScoreEntry, Scoreboard, ScoreboardPosition,
-    TabEntry, TabList, Title,
+    TabEntry, TabList, TabListUiError, Title,
 };
 pub use item::{
     canonical_nbt, identity_hash, identity_hash_hex, ItemIdentity, ItemNames, SlotStack, MAX_STACK,
