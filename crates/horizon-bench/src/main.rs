@@ -5,7 +5,9 @@
 //! counters instead.
 
 use horizon_blockentity::{BlockEntity, BlockEntityKind, ItemStack};
+use horizon_core::config::ItemActivator;
 use horizon_core::{BlockPos, Direction, RegionId};
+use horizon_customitems::{sha1_hex, AbilitySink, CustomItemEngine, ResourcePackBuilder};
 use horizon_economy::Ledger;
 use horizon_gameplay::{
     fell_tree, mount_speed_percent, plan_leaf_decay, roll_player_head, vein_mine, DroppedStack,
@@ -58,6 +60,11 @@ fn main() {
         bench_progression();
         return;
     }
+    if std::env::args().any(|argument| argument == "customitems") {
+        println!("Horizon phase 3 benchmarks\n");
+        bench_customitems();
+        return;
+    }
     println!("Horizon phase 0 benchmarks\n");
 
     bench_nbt();
@@ -70,6 +77,7 @@ fn main() {
     bench_pushable_storage();
     bench_gameplay();
     bench_progression();
+    bench_customitems();
 }
 
 fn bench_nbt() {
@@ -893,4 +901,113 @@ fn bench_progression() {
     bench_tpa();
     bench_jobs();
     bench_progression_store();
+}
+
+struct CountingSink {
+    count: u64,
+}
+
+impl AbilitySink for CountingSink {
+    fn apply(
+        &mut self,
+        _ability: &str,
+        _power: i64,
+        _radius: i64,
+        _player: &str,
+        _variables: &std::collections::BTreeMap<String, i64>,
+    ) -> Result<(), String> {
+        self.count += 1;
+        Ok(())
+    }
+}
+
+fn bench_customitems() {
+    let phase3 = horizon_core::WorldRules::shipped()
+        .expect("shipped config")
+        .phase3;
+    let mut item_settings = phase3.custom_items.clone();
+    item_settings.enabled = true;
+    let wand = item_settings
+        .definitions
+        .get_mut("horizon:magic_wand")
+        .expect("wand definition");
+    wand.max_charges = 1_000_000;
+    wand.cooldown_ticks = 0;
+    let engine = CustomItemEngine::new(item_settings);
+    let mut item = engine.create("horizon:magic_wand").unwrap();
+    let mut sink = CountingSink { count: 0 };
+    let activations = 1_000_000u64;
+    let start = Instant::now();
+    for _ in 0..activations {
+        engine
+            .activate(&mut item, ItemActivator::RightClick, 0, "bench", &mut sink)
+            .unwrap();
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "activation     : {:>8.2} M abilities/s ({} invocations)",
+        activations as f64 / elapsed.as_secs_f64() / 1e6,
+        sink.count
+    );
+
+    let identifications = 1_000_000u32;
+    let start = Instant::now();
+    for _ in 0..identifications {
+        black_box(engine.identify(&item).is_some());
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "identify       : {:>8.2} M items/s",
+        f64::from(identifications) / elapsed.as_secs_f64() / 1e6
+    );
+
+    let named = horizon_nbt::NamedTag::root(item.to_nbt());
+    let bytes = horizon_nbt::to_bytes(&named);
+    let iterations = 100_000u32;
+    let start = Instant::now();
+    for _ in 0..iterations {
+        let encoded = horizon_nbt::to_bytes(&named);
+        let decoded = horizon_nbt::from_bytes(&encoded).unwrap();
+        black_box(decoded);
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "item nbt       : {:>8.2} us/encode+decode ({} bytes)",
+        elapsed.as_secs_f64() * 1e6 / f64::from(iterations),
+        bytes.len()
+    );
+
+    let mut pack_settings = phase3.resource_pack;
+    pack_settings.enabled = true;
+    let pack_items = phase3.custom_items;
+    let builds = 100u32;
+    let start = Instant::now();
+    let mut size = 0usize;
+    let mut hash = String::new();
+    for _ in 0..builds {
+        let mut builder = ResourcePackBuilder::new(pack_settings.clone(), pack_items.clone());
+        let pack = builder.build();
+        size = pack.len();
+        hash = sha1_hex(&pack);
+        black_box(pack);
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "pack build     : {:>8.2} ms/build, {:>8.1} KiB, sha1 {}",
+        elapsed.as_secs_f64() * 1e3 / f64::from(builds),
+        size as f64 / 1024.0,
+        &hash[..12]
+    );
+
+    let payload = vec![0xABu8; 1024 * 1024];
+    let hashes = 1_000u32;
+    let start = Instant::now();
+    for _ in 0..hashes {
+        black_box(sha1_hex(&payload));
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "sha-1          : {:>8.2} MiB/s",
+        (payload.len() * hashes as usize) as f64 / elapsed.as_secs_f64() / (1024.0 * 1024.0)
+    );
 }

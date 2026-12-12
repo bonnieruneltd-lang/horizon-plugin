@@ -182,9 +182,75 @@ money_minor_per_action = 5
 xp_per_action = 2
 money_minor_per_action = 1
 
-[phase3]
-resource_pack = false
-custom_items = false
+[phase3.resource_pack]
+enabled = false
+pack_name = "horizon"
+description = "Horizon custom content"
+pack_format = 15
+host = "127.0.0.1"
+port = 8123
+base_url = "http://127.0.0.1:8123"
+auto_download = true
+include_armour = true
+include_emotes = true
+
+[phase3.resource_pack.blocks.ruby_block]
+note = 0
+instrument = "harp"
+model = "horizon:block/ruby_block"
+texture = "horizon:block/ruby_block"
+
+[phase3.resource_pack.armour.ruby]
+model = "horizon:item/ruby_armour"
+texture = "horizon:item/ruby_armour"
+layer_1 = "ruby_layer_1"
+layer_2 = "ruby_layer_2"
+
+[phase3.resource_pack.emotes.wave]
+animation = "horizon:emotes/wave"
+model = "horizon:item/emote_wand"
+texture = "horizon:item/emote_wand"
+
+[phase3.custom_items]
+enabled = false
+default_max_charges = 1
+default_cooldown_ticks = 20
+
+[phase3.custom_items.definitions."horizon:magic_wand"]
+base_item = "minecraft:carrot_on_a_stick"
+custom_model_data = 1001
+display_name = "<gradient:#55ffff:#5555ff>Magic Wand</gradient>"
+max_charges = 3
+cooldown_ticks = 20
+activator = "right_click"
+ability = "heal"
+power = 5
+radius = 0
+
+[phase3.custom_items.definitions."horizon:magic_wand".variables]
+mana = 10
+
+[phase3.custom_items.definitions."horizon:smoke_bomb"]
+base_item = "minecraft:snowball"
+custom_model_data = 1002
+display_name = "<red>Smoke Bomb</red>"
+max_charges = 1
+cooldown_ticks = 100
+activator = "right_click"
+ability = "explode"
+power = 0
+radius = 3
+
+[phase3.custom_items.definitions."horizon:emote_wand"]
+base_item = "minecraft:stick"
+custom_model_data = 1003
+display_name = "<gold>Emote Wand</gold>"
+max_charges = 1
+cooldown_ticks = 200
+activator = "consume"
+ability = "emote"
+power = 0
+radius = 0
 
 [phase4]
 gui_spawners = false

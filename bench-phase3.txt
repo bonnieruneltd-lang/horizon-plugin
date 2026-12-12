@@ -1,0 +1,7 @@
+Horizon phase 3 benchmarks
+
+activation     :     2.11 M abilities/s (1000000 invocations)
+identify       :    38.49 M items/s
+item nbt       :     3.33 us/encode+decode (563 bytes)
+pack build     :     2.37 ms/build,    117.1 KiB, sha1 3a2a908f0341
+sha-1          :   288.48 MiB/s
