@@ -161,7 +161,9 @@ pregeneration, voice, and the four datapacks — with:
 - kill -9 safety;
 - permission enforcement;
 - four pack fixtures loading and executing;
-- benchmark numbers meeting or beating the library baselines.
+- benchmark numbers meeting the protocol-compliant baselines (median/spread/
+  machine, optimizer co-sign); until the re-baseline lands, only labelled
+  diagnostics count.
 
 ## Risks
 
