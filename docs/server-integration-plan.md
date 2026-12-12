@@ -4,7 +4,8 @@
 
 The remaining work is delegated to a dedicated **server integrator** agent,
 with the **UI developer** owning presentation, a **bug tester** gating
-correctness, and a **feature implementer** handling post-roadmap features.
+correctness, a **feature implementer** handling post-roadmap features, and a
+**lead developer** independently reviewing every PR and signing off merges.
 Playbooks are in `AGENTS.md` and `agents/`. This is a multi-phase project; do
 not pretend a library milestone is an end-to-end server.
 
@@ -113,13 +114,14 @@ tested libraries; parity semantics are not rewritten.
 
 ## Parallel tracks
 
-| Track | Can start at | Notes |
-| --- | --- | --- |
-| UI packet/view models | I1 | Golden packet codecs and view snapshots before world wiring. |
-| Bug harness/fuzzing | now | NBT, containers, economy, scheduler, datapack zip, voice packets. |
-| World/chunk | I0 | Integrator only; UI consumes world APIs. |
-| Feature implementation | I5 | New features wait for live adapters and a feature flag rollout. |
-| Voice client-mod docs | I8 | Standalone process already complete. |
+| Track | Owner | Starts at | Notes |
+| --- | --- | --- | --- |
+| Integration milestones I0–I10 | Server integrator | now | Reviewed by lead developer before each merge. |
+| UI packet/view models | UI developer | I1 | Golden packet codecs and view snapshots before world wiring. |
+| Bug harness/fuzzing | Bug tester | now | NBT, containers, economy, scheduler, datapack zip, voice packets. |
+| World/chunk | Server integrator | I0 | Integrator only; UI consumes world APIs. |
+| Feature implementation | Feature implementer | I5 | New features wait for live adapters and a feature flag rollout. |
+| Voice client-mod docs | Server integrator | I8 | Standalone process already complete. |
 
 ## File ownership
 
@@ -129,6 +131,8 @@ tested libraries; parity semantics are not rewritten.
   offer/UI, view models.
 - Bug tester: `crates/*/tests/**`, root `tests/**`, fuzz harnesses; bug reports.
 - Feature implementer: new feature crate/module + its tests/docs/bench entry.
+- Lead developer: `AGENTS.md`, `agents/**`, `docs/server-integration-plan.md`,
+  ADRs, review notes; no feature code.
 
 Cross-ownership changes are split into a library API PR + an adapter PR.
 
