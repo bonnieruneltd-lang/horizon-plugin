@@ -128,8 +128,8 @@ tested libraries; parity semantics are not rewritten.
 
 - Integrator: `crates/horizon-server/**`, `Cargo.toml` server entry, world/chunk
   modules, command tree, server config defaults.
-- UI: `crates/horizon-text/**`, menu/packet presentation modules, resource-pack
-  offer/UI, view models.
+- UI: `crates/horizon-text/**`, `crates/horizon-ui/**` (view models and
+  protocol-763 payload encoders; no socket, no framing), resource-pack offer/UI.
 - Bug tester: `crates/*/tests/**`, root `tests/**`, fuzz harnesses; bug reports.
 - Feature implementer: new feature crate/module + its tests/docs, plus a
   proposed workload; the optimizer owns the `crates/horizon-bench/**` harness
