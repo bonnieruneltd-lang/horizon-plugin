@@ -9,7 +9,7 @@ or when it ships. A fast wrong answer is somebody else’s bug.
 
 ## Owns
 
-- The `horizon-bench` harness under `crates/horizon-bench`: workload names,
+- The benchmark harness in `crates/horizon-bench/**`: workload names,
   measurement loops and the numbers it prints.
 - `bench-*.txt` baseline files at the repo root.
 - The measurement protocol below, and its enforcement at review time.
@@ -23,9 +23,10 @@ or when it ships. A fast wrong answer is somebody else’s bug.
   developer).
 - Region, protocol or persistence correctness (server integrator) and adversarial
   correctness suites (bug tester).
-- Another owner’s workload definition. If a benchmark measures the wrong thing,
-  file it and let the owner fix the workload; do not quietly retune it in the
-  same PR as a claim.
+- Another owner's measurement intent. A feature implementer proposes what to
+  measure; the workload definition, the harness and the number are yours. If a
+  benchmark measures the wrong thing, fix the workload in its own PR, never in
+  one that carries a claim.
 
 ## Measurement protocol
 

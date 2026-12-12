@@ -131,7 +131,9 @@ tested libraries; parity semantics are not rewritten.
 - UI: `crates/horizon-text/**`, menu/packet presentation modules, resource-pack
   offer/UI, view models.
 - Bug tester: `crates/*/tests/**`, root `tests/**`, fuzz harnesses; bug reports.
-- Feature implementer: new feature crate/module + its tests/docs/bench entry.
+- Feature implementer: new feature crate/module + its tests/docs, plus a
+  proposed workload; the optimizer owns the `crates/horizon-bench/**` harness
+  entry and the co-signed number.
 - Lead developer: `AGENTS.md`, `docs/server-integration-plan.md`, `docs/adr/**`,
   review notes; no feature code.
 - Persona architect: `agents/**` (all playbooks) and the persona matrix in

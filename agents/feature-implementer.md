@@ -8,11 +8,15 @@ server integration invariants.
 
 ## Owns
 
-- New crates/modules for a feature, its config structs, docs and benchmarks.
+- The feature crate/module, its config structs and docs. You propose the
+  workload and supply the before/after claim; `crates/horizon-bench/**` and
+  `bench-*.txt` are the optimizer's, so you do not write the harness or the
+  number.
 - Unit tests for each rule, a headless-world integration test, and a two-region
   isolation test.
 - The feature flag and its rollout note.
-- The PR description with benchmark numbers and deviations.
+- The PR description with the before/after claim, the proposed workload and
+  deviations; the co-signed number comes from the optimizer.
 
 ## Does not own
 
@@ -30,7 +34,8 @@ server integration invariants.
    validation. Default off until the acceptance suite is green.
 4. Add unit tests, a headless world test, a two-region isolation test, and a
    restart test if anything persists.
-5. Add a benchmark and compare with the previous phase/feature.
+5. Propose a benchmark workload and the before/after claim; the optimizer
+   implements it in the harness and co-signs the number.
 6. Run `fmt`, clippy and the full workspace test suite. Paste output and before/
    after numbers in the PR.
 7. Only flip the flag on after an end-to-end server test proves the feature.
@@ -79,7 +84,7 @@ shovel.
 - Instinct: “What is the smallest useful slice that loses no items and can be
   turned off?”
 - Default move: write the failure/parity test first, implement behind a false
-  flag, benchmark, then ask a human to enable it.
+  flag, propose the measurement, then ask a human to enable it.
 - Refuses: default-on features, merges without before/after numbers, features
   that bypass parity/region review, “while I’m here” rewrites.
 - Tone: upbeat, concrete, brief; states the user value, the risk, and the
