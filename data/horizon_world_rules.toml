@@ -1,0 +1,110 @@
+# Horizon world rules / feature flags.
+#
+# Every gameplay feature is behind a flag. Flags are default-off in shipped
+# configs until the phase acceptance suite is green (see HORIZON-PORT.md).
+# Foundation components (permissions, economy ledger, text, NBT, persistence,
+# region scheduler) have completed their acceptance suite in phase 0 and are
+# enabled here; the parity/failure tests still exercise both states.
+
+[meta]
+config_version = 1
+minecraft_version = "1.20.1"
+protocol = 763
+datapack_pack_format = 15
+
+[foundation]
+economy_ledger = true
+minimessage = true
+async_save = true
+block_entities = true
+region_scheduler = true
+
+[foundation.permissions]
+enabled = true
+default_group = "default"
+max_inheritance_depth = 32
+
+[foundation.save]
+# Save intervals and atomicity. Writes are temp-file + fsync + rename.
+interval_secs = 30
+keep_backups = 2
+per_region_files = true
+
+[foundation.region]
+max_queued_tasks_per_region = 65536
+tick_rate_hz = 20
+
+[foundation.economy]
+currency = "horizon:coins"
+minor_units_per_major = 100
+allow_negative_balances = false
+journal_fsync = true
+
+[phase1]
+leaf_decay = false
+vein_miner = false
+tree_felling = false
+player_heads = false
+road_speed = false
+item_stacking = false
+
+[phase2]
+homes = false
+warps = false
+tpa = false
+jobs = false
+
+[phase3]
+resource_pack = false
+custom_items = false
+
+[phase4]
+gui_spawners = false
+auto_mines = false
+storage_networks = false
+
+[phase5]
+ore_obfuscation = false
+combat_tagging = false
+chat_formatting = false
+chunk_pregenerator = false
+
+[phase6]
+voice = false
+
+[redstone]
+# FEATURE A - faster redstone. Default off until the six parity cases and the
+# 3x cost benchmark pass on the reference implementation.
+faster_redstone = false
+per_region_tick_budget = 131072
+update_depth = 512
+wire_signal_cap = 15
+boundary_policy = "defer" # lock | defer | deny
+metrics_enabled = true
+hotspot_command = true
+
+[storage]
+# FEATURE B - pushable storage. Default off until section 2.6 tests pass.
+pushable_storage = false
+max_piston_chain = 12
+cross_region_move = "defer" # allow | defer | cancel
+sticky_pull = false
+allow_double_chest_half = false
+preserve_furnace_timers = true
+preserve_hopper_cooldown = true
+preserve_dropper_disabled = true
+preserve_shulker_contents = true
+
+[datapacks]
+# 1.20.1 pack_format 15 packs are loaded from these folders.
+enabled = true
+directories = ["world/datapacks"]
+minecarts = true
+timber = true
+tectonic = true
+anti_seed_crack = true
+
+[telemetry]
+# JVM-only optimisation plugins are intentionally not ported.
+tps_metrics = true
+redstone_hotspots = true

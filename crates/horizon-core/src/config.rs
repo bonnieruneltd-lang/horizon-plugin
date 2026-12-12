@@ -1,0 +1,279 @@
+//! Typed world rules. `data/horizon_world_rules.toml` is the shipped default;
+//! parsing is strict so a typo can never silently disable a feature.
+
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+/// The shipped defaults, compiled in so a missing file is a startup error
+/// rather than a silent fallback.
+pub const DEFAULT_RULES_TOML: &str = include_str!("../../../data/horizon_world_rules.toml");
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorldRules {
+    pub meta: Meta,
+    pub foundation: Foundation,
+    pub phase1: Phase1,
+    pub phase2: Phase2,
+    pub phase3: Phase3,
+    pub phase4: Phase4,
+    pub phase5: Phase5,
+    pub phase6: Phase6,
+    pub redstone: Redstone,
+    pub storage: Storage,
+    pub datapacks: Datapacks,
+    pub telemetry: Telemetry,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Meta {
+    pub config_version: u32,
+    pub minecraft_version: String,
+    pub protocol: u32,
+    pub datapack_pack_format: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Foundation {
+    pub economy_ledger: bool,
+    pub minimessage: bool,
+    pub async_save: bool,
+    pub block_entities: bool,
+    pub region_scheduler: bool,
+    pub save: Save,
+    pub region: RegionLimits,
+    pub permissions: PermissionsConfig,
+    pub economy: EconomyConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Save {
+    pub interval_secs: u64,
+    pub keep_backups: u32,
+    pub per_region_files: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegionLimits {
+    pub max_queued_tasks_per_region: usize,
+    pub tick_rate_hz: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PermissionsConfig {
+    pub enabled: bool,
+    pub default_group: String,
+    pub max_inheritance_depth: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EconomyConfig {
+    pub currency: String,
+    pub minor_units_per_major: i64,
+    pub allow_negative_balances: bool,
+    pub journal_fsync: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Phase1 {
+    pub leaf_decay: bool,
+    pub vein_miner: bool,
+    pub tree_felling: bool,
+    pub player_heads: bool,
+    pub road_speed: bool,
+    pub item_stacking: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Phase2 {
+    pub homes: bool,
+    pub warps: bool,
+    pub tpa: bool,
+    pub jobs: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Phase3 {
+    pub resource_pack: bool,
+    pub custom_items: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Phase4 {
+    pub gui_spawners: bool,
+    pub auto_mines: bool,
+    pub storage_networks: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Phase5 {
+    pub ore_obfuscation: bool,
+    pub combat_tagging: bool,
+    pub chat_formatting: bool,
+    pub chunk_pregenerator: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Phase6 {
+    pub voice: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BoundaryPolicy {
+    Lock,
+    Defer,
+    Deny,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CrossRegionMove {
+    Allow,
+    Defer,
+    Cancel,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Redstone {
+    pub faster_redstone: bool,
+    pub per_region_tick_budget: u64,
+    pub update_depth: u32,
+    pub wire_signal_cap: u8,
+    pub boundary_policy: BoundaryPolicy,
+    pub metrics_enabled: bool,
+    pub hotspot_command: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Storage {
+    pub pushable_storage: bool,
+    pub max_piston_chain: usize,
+    pub cross_region_move: CrossRegionMove,
+    pub sticky_pull: bool,
+    pub allow_double_chest_half: bool,
+    pub preserve_furnace_timers: bool,
+    pub preserve_hopper_cooldown: bool,
+    pub preserve_dropper_disabled: bool,
+    pub preserve_shulker_contents: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Datapacks {
+    pub enabled: bool,
+    pub directories: Vec<String>,
+    pub minecarts: bool,
+    pub timber: bool,
+    pub tectonic: bool,
+    pub anti_seed_crack: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Telemetry {
+    pub tps_metrics: bool,
+    pub redstone_hotspots: bool,
+}
+
+impl WorldRules {
+    /// Parses and validates the shipped defaults.
+    pub fn shipped() -> Result<Self, ConfigError> {
+        Self::from_toml(DEFAULT_RULES_TOML)
+    }
+
+    pub fn from_toml(text: &str) -> Result<Self, ConfigError> {
+        let rules: WorldRules = toml::from_str(text).map_err(ConfigError::Parse)?;
+        rules.validate()?;
+        Ok(rules)
+    }
+
+    pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        let text = std::fs::read_to_string(path).map_err(ConfigError::Io)?;
+        Self::from_toml(&text)
+    }
+
+    pub fn to_toml(&self) -> String {
+        toml::to_string_pretty(self).expect("WorldRules is always serialisable")
+    }
+
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        if self.meta.protocol != 763 {
+            return Err(ConfigError::Invalid(
+                "meta.protocol must be 763 (1.20.1)".into(),
+            ));
+        }
+        if self.meta.datapack_pack_format != 15 {
+            return Err(ConfigError::Invalid(
+                "meta.datapack_pack_format must be 15".into(),
+            ));
+        }
+        if self.redstone.per_region_tick_budget == 0 {
+            return Err(ConfigError::Invalid(
+                "redstone.per_region_tick_budget must be > 0".into(),
+            ));
+        }
+        if self.redstone.wire_signal_cap != 15 {
+            return Err(ConfigError::Invalid(
+                "redstone.wire_signal_cap must be 15 for parity".into(),
+            ));
+        }
+        if self.redstone.update_depth != 512 {
+            return Err(ConfigError::Invalid(
+                "redstone.update_depth must be 512 for parity".into(),
+            ));
+        }
+        if self.storage.max_piston_chain == 0 || self.storage.max_piston_chain > 12 {
+            return Err(ConfigError::Invalid(
+                "storage.max_piston_chain must be in 1..=12".into(),
+            ));
+        }
+        if self.foundation.economy.allow_negative_balances {
+            return Err(ConfigError::Invalid(
+                "foundation.economy.allow_negative_balances is not supported: no negative-balance race".into(),
+            ));
+        }
+        if self.foundation.region.max_queued_tasks_per_region == 0 {
+            return Err(ConfigError::Invalid(
+                "foundation.region.max_queued_tasks_per_region must be > 0".into(),
+            ));
+        }
+        if !self.foundation.save.per_region_files {
+            return Err(ConfigError::Invalid(
+                "foundation.save.per_region_files must stay enabled for per-region dirty tracking"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("config io error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("config parse error: {0}")]
+    Parse(#[from] toml::de::Error),
+    #[error("invalid config: {0}")]
+    Invalid(String),
+}
+
+impl Default for WorldRules {
+    fn default() -> Self {
+        Self::shipped().expect("shipped world rules parse")
+    }
+}

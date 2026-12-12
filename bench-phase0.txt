@@ -1,0 +1,13 @@
+Horizon phase 0 benchmarks
+
+nbt            : encode    12.24 us/op  decode    26.00 us/op  (4140 bytes/storage)
+block entities : 10k load   408.82 ms total, median     34.7 us, p99     58.4 us, max    216.5 us (270000 items)
+region snapshot: encode  1032.65 ms  decode  1255.44 ms  size     39.5 MiB
+permissions    :     1.75 M ops/s (200000 allowed of 200000)
+economy (mem)  :     1.45 M tx/s  (final supply 1000000000)
+economy (wal)  :     0.59 k tx/s fsync each
+scheduler      :     6.33 M tasks/s  (80000 tasks over 8 regions, 80000 executed)
+save (10k BE)  :   784.59 ms/write,     50.3 MiB/s,     39.5 MiB/file
+atomic write   :     5.66 ms/MiB,    176.5 MiB/s (temp+fsync+rename)
+minimessage    :   317.59 k parse/s  (13 plain chars)
+EXIT:0

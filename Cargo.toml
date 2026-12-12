@@ -1,0 +1,44 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/horizon-core",
+    "crates/horizon-nbt",
+    "crates/horizon-blockentity",
+    "crates/horizon-permissions",
+    "crates/horizon-economy",
+    "crates/horizon-text",
+    "crates/horizon-persistence",
+    "crates/horizon-region",
+    "crates/horizon-bench",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+horizon-core = { path = "crates/horizon-core" }
+horizon-nbt = { path = "crates/horizon-nbt" }
+horizon-blockentity = { path = "crates/horizon-blockentity" }
+horizon-permissions = { path = "crates/horizon-permissions" }
+horizon-economy = { path = "crates/horizon-economy" }
+horizon-text = { path = "crates/horizon-text" }
+horizon-persistence = { path = "crates/horizon-persistence" }
+horizon-region = { path = "crates/horizon-region" }
+
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", "sync", "fs", "io-util"] }
+thiserror = "2"
+tempfile = "3"
+
+[profile.release]
+debug = false
+lto = "thin"
+codegen-units = 1
+
+[profile.bench]
+inherits = "release"
