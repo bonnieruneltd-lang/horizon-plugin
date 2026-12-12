@@ -115,12 +115,17 @@ binary, config reference `docs/phase-6.md`. The service has no game-tick
 dependency; Opus is loaded at runtime, and a client-side jitter buffer handles
 reordering. Shipped flag remains `false` for rollout.
 
-## Feature A - Faster redstone `[ ]`
+## Feature A - Faster redstone `[x]`
 
 Native redstone accelerator, spec in `docs/HORIZON-REDSTONE-STORAGE.md` section 1.
 Dedupe per tick, union-find wire networks, NetId propagation capped at 15,
 vanilla expansion order and `updateDepth` 512, per-region budget 131072 with
 spill, boundary policy, metrics and `/redstone hotspot`.
+
+Implementation: `crates/horizon-redstone`, documentation `docs/feature-a.md`.
+Reference and fast engines replay six scenarios for 10,000 ticks with identical
+traces; the fast engine is >3x cheaper on the clock, instant-wire and
+1,024-observer workloads. Shipped flag remains `false` for rollout.
 
 ## Feature B - Pushable storage `[~]`
 

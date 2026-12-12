@@ -1,0 +1,5 @@
+Horizon feature A benchmarks
+
+clock           : fast        18000 steps/ 28.38ms, ref     48015000 steps/   2.82s, 2667.50x, 3 hotspots
+instant wire    : fast        30000 steps/ 33.90ms, ref     48063000 steps/   2.90s, 1602.10x, 3 hotspots
+1024 observers  : fast      1241400 steps/457.20ms, ref     12672600 steps/819.00ms,  10.21x, 3 hotspots

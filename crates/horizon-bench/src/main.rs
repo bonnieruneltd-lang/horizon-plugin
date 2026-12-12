@@ -28,6 +28,7 @@ use horizon_progression::{
     HomeService, JobKind, JobService, Location, ProgressionData, ProgressionStore, TeleportReason,
     TeleportService, TestTeleportWorld, TpaService, WarpService,
 };
+use horizon_redstone::{Block, FastEngine, RedstoneEngine, ReferenceEngine};
 use horizon_region::{Scheduler, TaskPriority};
 use horizon_storage::{piston_move, MemoryWorld, PistonMoveRequest, PistonRules, PistonWorld};
 use horizon_voice::{OpusCodec, Packet, VoiceServer};
@@ -89,6 +90,11 @@ fn main() {
         bench_voice();
         return;
     }
+    if std::env::args().any(|argument| argument == "redstone") {
+        println!("Horizon feature A benchmarks\n");
+        bench_redstone();
+        return;
+    }
     println!("Horizon phase 0 benchmarks\n");
 
     bench_nbt();
@@ -105,6 +111,7 @@ fn main() {
     bench_automation();
     bench_ops();
     bench_voice();
+    bench_redstone();
 }
 
 fn bench_nbt() {
@@ -1423,4 +1430,78 @@ fn bench_voice() {
     } else {
         println!("opus           : libopus unavailable on this host");
     }
+}
+
+fn redstone_workload(
+    name: &str,
+    blocks: &[(BlockPos, Block)],
+    ticks: u32,
+    mut toggle: impl FnMut(&mut dyn RedstoneEngine, u32),
+) {
+    let mut fast = FastEngine::new(131_072, 512);
+    let mut reference = ReferenceEngine::new(512);
+    for (pos, block) in blocks {
+        fast.set_block(*pos, block.clone());
+        reference.set_block(*pos, block.clone());
+    }
+    for index in 0..12_000 {
+        let pos = BlockPos::new(1_000 + index % 128, 200 + index / 128, 0);
+        fast.set_block(pos, Block::dust(0));
+        reference.set_block(pos, Block::dust(0));
+    }
+
+    let start = Instant::now();
+    for tick in 1..=ticks {
+        toggle(&mut fast, tick);
+        fast.tick();
+    }
+    let fast_time = start.elapsed();
+    let start = Instant::now();
+    for tick in 1..=ticks {
+        toggle(&mut reference, tick);
+        reference.tick();
+    }
+    let reference_time = start.elapsed();
+    let fast_steps = fast.metrics().steps;
+    let reference_steps = reference.metrics().steps;
+    println!(
+        "{name:<16}: fast {:>12} steps/{:>8.2?}, ref {:>12} steps/{:>8.2?}, {:>6.2}x, {} hotspots",
+        fast_steps,
+        fast_time,
+        reference_steps,
+        reference_time,
+        reference_steps as f64 / fast_steps as f64,
+        fast.hotspots(3).len()
+    );
+}
+
+fn bench_redstone() {
+    let clock = vec![
+        (BlockPos::new(0, 1, 0), Block::torch(false, Direction::Down)),
+        (BlockPos::new(0, 0, 0), Block::dust(0)),
+        (BlockPos::new(1, 0, 0), Block::dust(0)),
+        (BlockPos::new(1, 1, 0), Block::dust(0)),
+    ];
+    redstone_workload("clock", &clock, 1_000, |_, _| {});
+
+    let mut wire: Vec<(BlockPos, Block)> = (0..15)
+        .map(|x| (BlockPos::new(x, 64, 0), Block::dust(0)))
+        .collect();
+    wire.push((BlockPos::new(0, 64, -1), Block::lever(false)));
+    redstone_workload("instant wire", &wire, 1_000, |engine, tick| {
+        engine.set_block(BlockPos::new(0, 64, -1), Block::lever(tick % 2 == 0));
+    });
+
+    let mut observers = Vec::new();
+    for index in 0..1_024 {
+        let x = index;
+        observers.push((BlockPos::new(x, 60, 0), Block::dust(0)));
+        observers.push((BlockPos::new(x, 61, 0), Block::dust(0)));
+        observers.push((BlockPos::new(x, 62, 0), Block::observer(Direction::Down)));
+        observers.push((BlockPos::new(x, 63, 0), Block::dust(0)));
+    }
+    observers.push((BlockPos::new(0, 60, -1), Block::lever(false)));
+    redstone_workload("1024 observers", &observers, 200, |engine, tick| {
+        engine.set_block(BlockPos::new(0, 60, -1), Block::lever(tick % 2 == 0));
+    });
 }
