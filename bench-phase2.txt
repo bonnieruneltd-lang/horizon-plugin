@@ -1,0 +1,11 @@
+Horizon phase 2 benchmarks
+
+homes          :    14.75 M set+get/s
+teleports      :     3.27 M request+complete/s (same region)
+teleports      :     2.97 M request+complete/s (cross region)
+warps          :    10.42 M permission-checked requests/s
+tpa            :     3.18 M request+accept/s
+jobs           :     0.45 M fresh awards/s (xp+money+ledger)
+jobs           :    13.16 M idempotent retries/s
+store (json)   :     0.51 ms/encode,    179.5 MiB/s (94.6 KiB)
+store (atomic) :     6.58 ms/write (temp+fsync+rename)

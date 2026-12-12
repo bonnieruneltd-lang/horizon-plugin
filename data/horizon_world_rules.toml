@@ -135,11 +135,52 @@ max_stack = 64
 despawn_ticks = 6000
 merge_same_owner_only = false
 
-[phase2]
-homes = false
-warps = false
-tpa = false
-jobs = false
+[phase2.homes]
+enabled = false
+max_homes = 5
+warmup_ticks = 60
+cooldown_ticks = 100
+default_name = "home"
+
+[phase2.warps]
+enabled = false
+warmup_ticks = 60
+cooldown_ticks = 100
+permission = "horizon.warps"
+
+[phase2.tpa]
+enabled = false
+warmup_ticks = 60
+cooldown_ticks = 100
+request_timeout_ticks = 1200
+permission = "horizon.tpa"
+
+[phase2.jobs]
+enabled = false
+max_level = 100
+base_level_xp = 100
+level_growth_percent = 110
+max_prestige = 5
+prestige_xp_required = 1000000
+xp_multiplier_percent_per_prestige = 10
+money_multiplier_percent_per_prestige = 10
+event_history = 4096
+
+[phase2.jobs.mining]
+xp_per_action = 5
+money_minor_per_action = 2
+
+[phase2.jobs.woodcutting]
+xp_per_action = 6
+money_minor_per_action = 2
+
+[phase2.jobs.fishing]
+xp_per_action = 10
+money_minor_per_action = 5
+
+[phase2.jobs.building]
+xp_per_action = 2
+money_minor_per_action = 1
 
 [phase3]
 resource_pack = false

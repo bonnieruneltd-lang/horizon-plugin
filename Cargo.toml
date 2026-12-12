@@ -11,6 +11,7 @@ members = [
     "crates/horizon-region",
     "crates/horizon-storage",
     "crates/horizon-gameplay",
+    "crates/horizon-progression",
     "crates/horizon-bench",
 ]
 
@@ -32,8 +33,10 @@ horizon-persistence = { path = "crates/horizon-persistence" }
 horizon-region = { path = "crates/horizon-region" }
 horizon-storage = { path = "crates/horizon-storage" }
 horizon-gameplay = { path = "crates/horizon-gameplay" }
+horizon-progression = { path = "crates/horizon-progression" }
 
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 toml = "0.8"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", "sync", "fs", "io-util"] }
 thiserror = "2"
