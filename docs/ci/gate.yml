@@ -1,0 +1,43 @@
+# Horizon gate — copy to .github/workflows/gate.yml once a human with the
+# `workflows` permission can commit it. The GitHub App used for the docs PRs in
+# this queue is not allowed to create workflow files.
+# Mirrors docs/release-checklist.md §1. Action tags are readable here; the
+# organisation should pin them to commit SHAs.
+# `stable` is the contract; workspace `rust-version = "1.80"` is the MSRV floor.
+name: gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: fmt + clippy + test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install stable Rust (rustfmt, clippy)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: cargo fmt
+        run: cargo fmt --all -- --check
+
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --workspace
