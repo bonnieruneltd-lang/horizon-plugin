@@ -91,6 +91,7 @@ version = "0.1.0"
 dependencies = [
  "horizon-blockentity",
  "horizon-core",
+ "horizon-customitems",
  "horizon-economy",
  "horizon-gameplay",
  "horizon-nbt",
@@ -120,6 +121,22 @@ dependencies = [
  "serde",
  "thiserror",
  "toml",
+]
+
+[[package]]
+name = "horizon-customitems"
+version = "0.1.0"
+dependencies = [
+ "horizon-blockentity",
+ "horizon-core",
+ "horizon-nbt",
+ "horizon-persistence",
+ "horizon-storage",
+ "horizon-text",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]

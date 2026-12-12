@@ -6,10 +6,11 @@ loading: behaviour is clean-room reimplemented from documented behaviour and
 play-testing.
 
 This repository currently contains **Phase 0 - Foundation**, **Milestone 1 -
-Pushable storage**, **Phase 1 - Small gameplay** and **Phase 2 - Teleport +
-progression**. Later phases, including the faster-redstone engine, are specified
-in `docs/HORIZON-REDSTONE-STORAGE.md` and tracked in `HORIZON-PORT.md` but
-remain disabled behind config flags until their acceptance suites pass.
+Pushable storage**, **Phase 1 - Small gameplay**, **Phase 2 - Teleport +
+progression** and **Phase 3 - Custom-item engine**. Later phases, including the
+faster-redstone engine, are specified in `docs/HORIZON-REDSTONE-STORAGE.md` and
+tracked in `HORIZON-PORT.md` but remain disabled behind config flags until their
+acceptance suites pass.
 
 ## Layout
 
@@ -26,7 +27,8 @@ remain disabled behind config flags until their acceptance suites pass.
 | `horizon-storage` | Pushable-storage snapshots and the piston move pipeline (section 2). |
 | `horizon-gameplay` | Leaf decay, vein miner, tree felling, player heads, road speed and item stacking. |
 | `horizon-progression` | Homes, warps, TPA, jobs/levels/prestige and atomic cross-server data. |
-| `horizon-bench` | Phase 0-2 benchmark harness. |
+| `horizon-customitems` | Deterministic resource packs/host and custom item state/abilities. |
+| `horizon-bench` | Phase 0-3 benchmark harness. |
 
 `data/horizon_world_rules.toml` is the shipped default config. Parsing is strict
 (`deny_unknown_fields`) and values that would break vanilla parity (signal cap
@@ -57,6 +59,7 @@ cargo run --release -p horizon-bench
 cargo run --release -p horizon-bench -- storage
 cargo run --release -p horizon-bench -- gameplay
 cargo run --release -p horizon-bench -- progression
+cargo run --release -p horizon-bench -- customitems
 ```
 
 The crash test spawns `save_probe`, saves a 500-container region in a loop,
@@ -88,5 +91,10 @@ scheduler-backed cross-region teleports without deadlock, homes/warps/TPA rules,
 job leveling/prestige/idempotent payouts, atomic persistence reloads and a
 two-region isolation suite.
 
-See `bench-phase0.txt`, `bench-milestone1.txt`, `bench-phase1.txt` and
-`bench-phase2.txt` for the benchmark output.
+Phase 3 adds 18 tests across `horizon-customitems`: SHA-1/ZIP integrity,
+generated pack contents, atomic publish/live HTTP republish, activation and
+cooldown/charge rules, variables, ability failures, and custom NBT through
+inventory saves, chest transfer and piston moves.
+
+See `bench-phase0.txt`, `bench-milestone1.txt`, `bench-phase1.txt`,
+`bench-phase2.txt` and `bench-phase3.txt` for the benchmark output.

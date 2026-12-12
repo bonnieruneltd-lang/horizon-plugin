@@ -64,12 +64,19 @@ target region's tick with cross-region work posted to that region. Job payouts
 are idempotent by event id and use Phase 0 ledger transaction ids. Shipped flags
 remain `false` for rollout.
 
-## Phase 3 - Custom-item engine `[ ]`
+## Phase 3 - Custom-item engine `[x]`
 
 Resource-pack engine (model/item overrides, note-block custom blocks, armour
 and emote rendering, hosted pack with SHA-1 auto-download), then activators,
 abilities, cooldowns, charges, per-item variables and `custom_data`
 round-trip through inventory save, chest transfer and piston move.
+
+Implementation: `crates/horizon-customitems`, config reference
+`docs/phase-3.md`. Packs are deterministic ZIPs with a SHA-1 manifest served by
+a small HTTP host; publishing replaces the current pack without a restart.
+Custom item state lives in `custom_data` and is preserved byte-for-byte through
+saves, chest transfers and the Phase 2 piston pipeline. Shipped flags remain
+`false` for rollout.
 
 ## Phase 4 - Automation `[ ]`
 

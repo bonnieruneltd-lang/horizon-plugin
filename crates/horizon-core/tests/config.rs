@@ -28,8 +28,8 @@ fn gameplay_flags_default_off_until_accepted() {
     assert!(!rules.phase2.warps.enabled);
     assert!(!rules.phase2.tpa.enabled);
     assert!(!rules.phase2.jobs.enabled);
-    assert!(!rules.phase3.resource_pack);
-    assert!(!rules.phase3.custom_items);
+    assert!(!rules.phase3.resource_pack.enabled);
+    assert!(!rules.phase3.custom_items.enabled);
     assert!(!rules.phase4.gui_spawners);
     assert!(!rules.phase4.auto_mines);
     assert!(!rules.phase4.storage_networks);

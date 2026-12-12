@@ -229,8 +229,86 @@ pub struct JobRates {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Phase3 {
-    pub resource_pack: bool,
-    pub custom_items: bool,
+    pub resource_pack: ResourcePackSettings,
+    pub custom_items: CustomItemsSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResourcePackSettings {
+    pub enabled: bool,
+    pub pack_name: String,
+    pub description: String,
+    pub pack_format: u32,
+    pub host: String,
+    pub port: u16,
+    pub base_url: String,
+    pub auto_download: bool,
+    pub include_armour: bool,
+    pub include_emotes: bool,
+    pub blocks: BTreeMap<String, CustomBlockSettings>,
+    pub armour: BTreeMap<String, ArmourSettings>,
+    pub emotes: BTreeMap<String, EmoteSettings>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CustomBlockSettings {
+    pub note: u8,
+    pub instrument: String,
+    pub model: String,
+    pub texture: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArmourSettings {
+    pub model: String,
+    pub texture: String,
+    /// Vanilla armour layer file stem, e.g. `ruby_layer_1`.
+    pub layer_1: String,
+    pub layer_2: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmoteSettings {
+    pub animation: String,
+    pub model: String,
+    pub texture: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CustomItemsSettings {
+    pub enabled: bool,
+    pub default_max_charges: u32,
+    pub default_cooldown_ticks: u64,
+    pub definitions: BTreeMap<String, CustomItemSettings>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemActivator {
+    RightClick,
+    LeftClick,
+    Consume,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CustomItemSettings {
+    pub base_item: String,
+    pub custom_model_data: i32,
+    pub display_name: String,
+    pub max_charges: u32,
+    pub cooldown_ticks: u64,
+    pub activator: ItemActivator,
+    pub ability: String,
+    pub power: i64,
+    pub radius: i64,
+    #[serde(default)]
+    pub variables: BTreeMap<String, i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -499,6 +577,58 @@ impl WorldRules {
             if rates.money_minor_per_action < 0 {
                 return Err(ConfigError::Invalid(format!(
                     "phase2.jobs.{name}.money_minor_per_action must be >= 0"
+                )));
+            }
+        }
+        let pack = &self.phase3.resource_pack;
+        if pack.pack_format != 15 {
+            return Err(ConfigError::Invalid(
+                "phase3.resource_pack.pack_format must be 15 (1.20.1)".into(),
+            ));
+        }
+        if pack.pack_name.is_empty() || pack.host.is_empty() || pack.base_url.is_empty() {
+            return Err(ConfigError::Invalid(
+                "phase3.resource_pack name/host/base_url must be non-empty".into(),
+            ));
+        }
+        for (name, block) in &pack.blocks {
+            if block.note > 24 || block.instrument.is_empty() || block.model.is_empty() {
+                return Err(ConfigError::Invalid(format!(
+                    "phase3.resource_pack.blocks.{name} is invalid"
+                )));
+            }
+        }
+        for (name, armour) in &pack.armour {
+            if armour.model.is_empty() || armour.texture.is_empty() || armour.layer_1.is_empty() {
+                return Err(ConfigError::Invalid(format!(
+                    "phase3.resource_pack.armour.{name} is invalid"
+                )));
+            }
+        }
+        for (name, emote) in &pack.emotes {
+            if emote.animation.is_empty() || emote.model.is_empty() {
+                return Err(ConfigError::Invalid(format!(
+                    "phase3.resource_pack.emotes.{name} is invalid"
+                )));
+            }
+        }
+        let items = &self.phase3.custom_items;
+        if items.default_max_charges == 0 {
+            return Err(ConfigError::Invalid(
+                "phase3.custom_items.default_max_charges must be > 0".into(),
+            ));
+        }
+        for (name, definition) in &items.definitions {
+            if name.is_empty()
+                || definition.base_item.is_empty()
+                || definition.display_name.is_empty()
+                || definition.ability.is_empty()
+                || definition.max_charges == 0
+                || definition.custom_model_data <= 0
+                || definition.radius < 0
+            {
+                return Err(ConfigError::Invalid(format!(
+                    "phase3.custom_items.definitions.{name} is invalid"
                 )));
             }
         }
