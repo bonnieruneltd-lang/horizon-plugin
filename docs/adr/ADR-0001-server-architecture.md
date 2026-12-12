@@ -111,7 +111,7 @@ should own:
 | root `Cargo.toml` | server integrator | **no exception**: a crate PR proposes the exact member/dependency lines in its body; the integrator applies them in a wiring commit |
 | `crates/horizon-ui/**` | UI developer | server integrator consumes the API; no net/region/world code in it |
 | `docs/adr/**` | lead developer | consumers review |
-| `agents/**` | persona architect | lead developer approves technical content |
+| `agents/**`, `prompts/**` | persona architect | lead developer approves technical content |
 | `bench-*.txt`, `crates/horizon-bench/**` | optimizer | feature owner proposes the workload |
 
 `config.rs` is the integration seam, not a feature surface. The integrator may
@@ -235,8 +235,11 @@ I0 is accepted only with all of the following, reproduced by the reviewer:
 2. **SIGTERM handling:** the first signal stops accepting, drains and saves
    queued region work, exits 0 and releases the port; a second signal during
    shutdown does not panic, double-save or run a task after the signal.
-3. A **status ping** (handshake + status request) receives valid protocol-763
-   JSON; the response is captured in the PR, not described.
+3. A **status ping**: handshake (`0x00`, handshaking state); status request
+   (`0x00`, status state) -> Status Response (`0x00`, JSON); ping request
+   (`0x01`) -> pong (`0x01`) echoing the client's `long`. Ids are **state-scoped**
+   (two states legitimately use `0x00`); the codec goldens in item 4 are the
+   authoritative table. The captured exchange is in the PR, not described.
 4. **Packet codec goldens**: VarInt/VarLong edge cases (0, 127, 128, 2^31−1,
    negative), truncation, and an oversized-length packet; malformed VarInts do
    not panic and do not allocate unbounded memory.

@@ -33,19 +33,28 @@ tested libraries; parity semantics are not rewritten.
 
 ## Milestones
 
-### I0 — Server skeleton
+### I0 — Server skeleton + status ping
 
 - `horizon-server` binary, config load, tokio runtime, region scheduler set,
   graceful shutdown.
-- Status ping (handshake + status JSON) and protocol codec primitives.
-- Acceptance: `cargo run -p horizon-server -- --config …` serves a valid status
-  response; packet codec golden tests; fmt/clippy/test clean.
+- Status ping: handshake, status request/JSON and the ping/pong `long` echo. Ids
+  are **state-scoped**; do not copy them into prose. ADR-0001 I0 item 3 is the
+  contract and the codec goldens are the authoritative id table. Also the codec
+  primitives it needs (VarInt/VarLong, frame length, bounds); malformed input
+  must not panic.
+- Acceptance: the **full ADR-0001 I0 proof list** — status ping including the
+  echo, invalid-config exit, double SIGTERM, different cwd, codec goldens with
+  malformed no-panic, `ui_boundary`, clean gate, no flag flipped. Do not accept
+  I0 against a subset of this section.
 
-### I1 — Packet state machine
+### I1 — Login/play state machine
 
-- Handshake/status/login/play states, compression, keep-alive, disconnect.
-- Bounds and error handling for malformed VarInts/packets.
-- Acceptance: protocol fuzz corpus, no panic/OOM, golden byte traces.
+- Login/play states, compression, keep-alive, disconnect. Status is **not**
+  duplicated here; I0 owns handshake + status.
+- Extended bounds and a fuzz corpus beyond the I0 goldens: malformed
+  VarInts/packets, oversized lengths, no panic/OOM.
+- Acceptance: fuzz corpus beyond the I0 goldens, no panic/OOM, and replays of
+  the I0 golden byte traces (I1 does not recreate them).
 
 ### I2 — World + chunk streaming
 
@@ -136,16 +145,17 @@ tested libraries; parity semantics are not rewritten.
   entry and the co-signed number.
 - Lead developer: `AGENTS.md`, `docs/server-integration-plan.md`, `docs/adr/**`,
   review notes; no feature code.
-- Persona architect: `agents/**` (all playbooks) and the persona matrix in
-  `AGENTS.md`.
+- Persona architect: `agents/**` (all playbooks), `prompts/**` (brief/prompt
+  templates and versioning), and the persona matrix in `AGENTS.md`.
 - Optimizer: `bench-*.txt`, benchmark harness numbers and the measurement
   protocol.
 
 A feature crate cannot claim a perf win without the optimizer's median/spread
 co-sign.
 
-One owner per artefact: exactly one role owns `agents/**` (persona architect),
-`AGENTS.md` and this plan (lead developer), and `bench-*.txt` (optimizer). A
+One owner per artefact: exactly one role owns `agents/**` and `prompts/**`
+(persona architect), `AGENTS.md` and this plan (lead developer), `bench-*.txt`
+(optimizer), and `crates/horizon-ui/**` (UI developer). A
 second claim on an owned glob is a roster bug, not a shared courtesy.
 
 Cross-ownership changes are split into a library API PR + an adapter PR.
