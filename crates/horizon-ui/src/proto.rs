@@ -4,6 +4,10 @@
 //! frame, no compression and no length prefix. The server integrator (I1) adds
 //! the frame before writing to the socket.
 //!
+//! Packet ids are grouped by state and direction ([`clientbound`],
+//! [`serverbound`]); each module's doc comment says which payloads this crate
+//! encodes and which ids it only pins for the server to use.
+//!
 //! Packet ids are sourced from the wiki.vg protocol page as archived for
 //! 1.20.1 (protocol 763), sections "Clientbound" / "Serverbound"; the menu type
 //! ids come from the same site's `Inventory` page (`minecraft:menu` registry).
@@ -17,7 +21,24 @@ use thiserror::Error;
 pub const PROTOCOL_VERSION: i32 = 763;
 
 /// Clientbound play packet ids (protocol 763).
+///
+/// **Encoded by this crate** (payload builders in [`crate::menu`],
+/// [`crate::chat`], [`crate::display`] and [`crate::pack`]): boss bar, clear /
+/// subtitle / title text and times, the container/menu packets, resource pack,
+/// action bar, system chat, tab-list header/footer, player info and the
+/// scoreboard packets.
+///
+/// **Id only — the payload is a world or connection structure owned by
+/// `horizon-server`:** chunk data, update light, join game, block change,
+/// section blocks update, acknowledge block change, player position, keep
+/// alive, play disconnect and the play ping. The number is pinned here so the
+/// server reads it instead of writing it down; `horizon-ui` deliberately does
+/// not grow a world payload encoder.
 pub mod clientbound {
+    /// Acknowledge Block Change — clientbound play `0x06` (body: sequence id).
+    pub const ACK_BLOCK_CHANGE: i32 = 0x06;
+    /// Block Update (one block change) — clientbound play `0x0A`.
+    pub const BLOCK_CHANGE: i32 = 0x0A;
     /// Boss Bar — 1.20.1 clientbound play `0x0B`.
     pub const BOSS_BAR: i32 = 0x0B;
     /// Clear Titles — `0x0E`.
@@ -30,12 +51,40 @@ pub mod clientbound {
     pub const SET_CONTAINER_PROPERTY: i32 = 0x13;
     /// Set Container Slot — `0x14`.
     pub const SET_CONTAINER_SLOT: i32 = 0x14;
+    /// Disconnect (play) — clientbound play `0x1A`; the reason is a chat
+    /// component JSON string, not a plain message.
+    pub const DISCONNECT: i32 = 0x1A;
+    /// Keep Alive — clientbound play `0x23`; a single `Long` the client echoes
+    /// on [`serverbound::KEEP_ALIVE`]. The play directions do not share a
+    /// number: `0x12` is the echo.
+    pub const KEEP_ALIVE: i32 = 0x23;
+    /// Chunk Data and Update Light — clientbound play `0x24` (the 763 name: the
+    /// packet carries block states, heightmaps, block entities **and** the
+    /// chunk's light). Light-only changes reuse [`UPDATE_LIGHT`], which 763 has
+    /// as a separate packet.
+    pub const CHUNK_DATA: i32 = 0x24;
+    /// Update Light — clientbound play `0x27`; light-only changes for an
+    /// already-loaded chunk (in 763 both this and [`CHUNK_DATA`] exist).
+    pub const UPDATE_LIGHT: i32 = 0x27;
+    /// Login (join game) — clientbound play `0x28`; the first play-state
+    /// packet, carrying the registry/dimension NBT a world module owns.
+    pub const JOIN_GAME: i32 = 0x28;
     /// Open Screen — `0x30` (`0x2F` is Open Book in 763).
     pub const OPEN_SCREEN: i32 = 0x30;
+    /// Ping (play) — clientbound play `0x32`; an `Int` the client echoes on
+    /// [`serverbound::PONG`]. Distinct from the status-state ping/pong, which
+    /// `horizon-server::net::status` owns.
+    pub const PING: i32 = 0x32;
     /// Resource Pack — `0x40`.
     pub const RESOURCE_PACK: i32 = 0x40;
+    /// Update Section Blocks (section blocks update) — clientbound play
+    /// `0x43`; a batch of block changes inside one 16³ section.
+    pub const SECTION_BLOCKS_UPDATE: i32 = 0x43;
     /// Set Action Bar Text — `0x46`.
     pub const SET_ACTION_BAR_TEXT: i32 = 0x46;
+    /// Set Center Chunk — clientbound play `0x4E`; tells the client which chunk
+    /// its view is centred on (pairs with Set Render Distance at `0x4F`).
+    pub const SET_CENTER_CHUNK: i32 = 0x4E;
     /// Display Objective — `0x51`.
     pub const DISPLAY_OBJECTIVE: i32 = 0x51;
     /// Update Objectives — `0x58`.
@@ -56,12 +105,40 @@ pub mod clientbound {
     pub const PLAYER_INFO_REMOVE: i32 = 0x39;
     /// Player Info Update — `0x3A`.
     pub const PLAYER_INFO_UPDATE: i32 = 0x3A;
+    /// Synchronize Player Position — clientbound play `0x3C`; the teleport is
+    /// only complete when the client echoes its teleport id on
+    /// [`serverbound::CONFIRM_TELEPORTATION`].
+    pub const PLAYER_POSITION: i32 = 0x3C;
 }
 
 /// Serverbound play packet ids (protocol 763).
+///
+/// **Encoded by this crate:** Click Container and the resource-pack response
+/// ([`crate::click`], [`crate::pack`]).
+///
+/// **Id only — the server owns the payload:** confirm teleportation, chat
+/// message, client status, keep alive and pong. Protocol 763 has no
+/// chunk-acknowledgement packet (chunk batching and its ack arrive with
+/// 764 / 1.20.2), so the acknowledgement this table owns is
+/// [`CONFIRM_TELEPORTATION`] for [`clientbound::PLAYER_POSITION`].
 pub mod serverbound {
+    /// Confirm Teleportation — serverbound play `0x00`; echoes the teleport id
+    /// from [`clientbound::PLAYER_POSITION`].
+    pub const CONFIRM_TELEPORTATION: i32 = 0x00;
+    /// Chat Message — serverbound play `0x05`; plain player chat (signed
+    /// fields included; commands use Chat Command at `0x04`).
+    pub const CHAT_MESSAGE: i32 = 0x05;
+    /// Client Status (Client Command) — serverbound play `0x07`; the `VarInt`
+    /// action is 0 = perform respawn, 1 = request stats.
+    pub const CLIENT_STATUS: i32 = 0x07;
     /// Click Container — `0x0B` (Click Container Button is `0x0A`).
     pub const CLICK_CONTAINER: i32 = 0x0B;
+    /// Keep Alive — serverbound play `0x12`; the `Long` echo of
+    /// [`clientbound::KEEP_ALIVE`].
+    pub const KEEP_ALIVE: i32 = 0x12;
+    /// Pong (play) — serverbound play `0x20`; echoes the `Int` from
+    /// [`clientbound::PING`].
+    pub const PONG: i32 = 0x20;
     /// Resource Pack response — `0x24` (single Result VarInt enum in 763).
     pub const RESOURCE_PACK_RESPONSE: i32 = 0x24;
 }

@@ -41,6 +41,149 @@ fn protocol_ids_are_the_documented_1_20_1_values() {
     assert_eq!(clientbound::PLAYER_INFO_UPDATE, 0x3A);
 }
 
+/// Play-state ids the server layer reads from this crate, pinned one by one.
+///
+/// Protocol 763 is shared by 1.20 and 1.20.1, so the archived wiki.vg 1.20.1
+/// page ("1.20.1, protocol 763") and the `minecraft-data` 1.20 `protocol.json`
+/// mappings agree on every number below. These packets are **id only** here:
+/// their payloads are world or connection structures owned by `horizon-server`,
+/// so no encoder for them may appear in this crate.
+///
+/// Guard against a table splice: protocol 764 (1.20.2) inserts Chunk Batch
+/// Finished/Start at `0x0C`/`0x0D` and shifts the rest by one, so its play
+/// `Keep Alive` is `0x24`, its play `Disconnect` `0x1B`, its `Login` `0x29`
+/// and its `Keep Alive` echo `0x14`. If these pins ever move to `0x24`/`0x1B`
+/// the table has silently become 1.20.2, and a 1.20.1 client will parse the
+/// keep-alive `Long` as Initialize World Border.
+#[test]
+fn play_clientbound_ids_are_the_documented_1_20_1_values() {
+    assert_eq!(
+        clientbound::ACK_BLOCK_CHANGE,
+        0x06,
+        "Acknowledge Block Change"
+    );
+    assert_eq!(clientbound::BLOCK_CHANGE, 0x0A, "Block Update");
+    assert_eq!(clientbound::DISCONNECT, 0x1A, "Disconnect (play)");
+    assert_eq!(clientbound::KEEP_ALIVE, 0x23, "Keep Alive (play)");
+    assert_eq!(clientbound::CHUNK_DATA, 0x24, "Chunk Data");
+    assert_eq!(clientbound::UPDATE_LIGHT, 0x27, "Update Light");
+    assert_eq!(clientbound::JOIN_GAME, 0x28, "Login / Join Game");
+    assert_eq!(clientbound::PING, 0x32, "Ping (play)");
+    assert_eq!(
+        clientbound::PLAYER_POSITION,
+        0x3C,
+        "Synchronize Player Position"
+    );
+    assert_eq!(
+        clientbound::SECTION_BLOCKS_UPDATE,
+        0x43,
+        "Update Section Blocks"
+    );
+    assert_eq!(clientbound::SET_CENTER_CHUNK, 0x4E, "Set Center Chunk");
+}
+
+#[test]
+fn play_serverbound_ids_are_the_documented_1_20_1_values() {
+    assert_eq!(
+        serverbound::CONFIRM_TELEPORTATION,
+        0x00,
+        "Confirm Teleportation"
+    );
+    assert_eq!(serverbound::CHAT_MESSAGE, 0x05, "Chat Message");
+    assert_eq!(serverbound::CLIENT_STATUS, 0x07, "Client Command (status)");
+    assert_eq!(serverbound::KEEP_ALIVE, 0x12, "Keep Alive echo (play)");
+    assert_eq!(serverbound::PONG, 0x20, "Pong (play)");
+}
+
+/// A duplicated id inside one direction is a silent desync, and a wrong echo id
+/// breaks a round trip the server checks explicitly, so the table is checked as
+/// a whole rather than id by id.
+#[test]
+fn play_id_table_has_no_duplicate_ids_within_a_direction() {
+    fn assert_unique(mut ids: Vec<(i32, &str)>, direction: &str) {
+        ids.sort_unstable();
+        for pair in ids.windows(2) {
+            assert_ne!(
+                pair[0].0, pair[1].0,
+                "{} and {} share {:#04x} in the {direction} play table",
+                pair[0].1, pair[1].1, pair[0].0
+            );
+        }
+    }
+
+    assert_unique(
+        vec![
+            (clientbound::ACK_BLOCK_CHANGE, "ACK_BLOCK_CHANGE"),
+            (clientbound::BLOCK_CHANGE, "BLOCK_CHANGE"),
+            (clientbound::BOSS_BAR, "BOSS_BAR"),
+            (clientbound::CHUNK_DATA, "CHUNK_DATA"),
+            (clientbound::CLEAR_TITLES, "CLEAR_TITLES"),
+            (clientbound::CLOSE_CONTAINER, "CLOSE_CONTAINER"),
+            (clientbound::DISCONNECT, "DISCONNECT"),
+            (clientbound::DISPLAY_OBJECTIVE, "DISPLAY_OBJECTIVE"),
+            (clientbound::JOIN_GAME, "JOIN_GAME"),
+            (clientbound::KEEP_ALIVE, "KEEP_ALIVE"),
+            (clientbound::OPEN_SCREEN, "OPEN_SCREEN"),
+            (clientbound::PING, "PING"),
+            (clientbound::PLAYER_INFO_REMOVE, "PLAYER_INFO_REMOVE"),
+            (clientbound::PLAYER_INFO_UPDATE, "PLAYER_INFO_UPDATE"),
+            (clientbound::PLAYER_POSITION, "PLAYER_POSITION"),
+            (clientbound::RESOURCE_PACK, "RESOURCE_PACK"),
+            (clientbound::SECTION_BLOCKS_UPDATE, "SECTION_BLOCKS_UPDATE"),
+            (clientbound::SET_ACTION_BAR_TEXT, "SET_ACTION_BAR_TEXT"),
+            (clientbound::SET_CENTER_CHUNK, "SET_CENTER_CHUNK"),
+            (clientbound::SET_CONTAINER_CONTENT, "SET_CONTAINER_CONTENT"),
+            (
+                clientbound::SET_CONTAINER_PROPERTY,
+                "SET_CONTAINER_PROPERTY",
+            ),
+            (clientbound::SET_CONTAINER_SLOT, "SET_CONTAINER_SLOT"),
+            (clientbound::SET_SUBTITLE_TEXT, "SET_SUBTITLE_TEXT"),
+            (
+                clientbound::SET_TAB_LIST_HEADER_AND_FOOTER,
+                "SET_TAB_LIST_HEADER_AND_FOOTER",
+            ),
+            (clientbound::SET_TITLE_TEXT, "SET_TITLE_TEXT"),
+            (
+                clientbound::SET_TITLE_ANIMATION_TIMES,
+                "SET_TITLE_ANIMATION_TIMES",
+            ),
+            (clientbound::SYSTEM_CHAT_MESSAGE, "SYSTEM_CHAT_MESSAGE"),
+            (clientbound::UPDATE_LIGHT, "UPDATE_LIGHT"),
+            (clientbound::UPDATE_OBJECTIVES, "UPDATE_OBJECTIVES"),
+            (clientbound::UPDATE_SCORE, "UPDATE_SCORE"),
+        ],
+        "clientbound",
+    );
+
+    assert_unique(
+        vec![
+            (serverbound::CHAT_MESSAGE, "CHAT_MESSAGE"),
+            (serverbound::CLICK_CONTAINER, "CLICK_CONTAINER"),
+            (serverbound::CLIENT_STATUS, "CLIENT_STATUS"),
+            (serverbound::CONFIRM_TELEPORTATION, "CONFIRM_TELEPORTATION"),
+            (serverbound::KEEP_ALIVE, "KEEP_ALIVE"),
+            (serverbound::PONG, "PONG"),
+            (
+                serverbound::RESOURCE_PACK_RESPONSE,
+                "RESOURCE_PACK_RESPONSE",
+            ),
+        ],
+        "serverbound",
+    );
+
+    assert_ne!(
+        clientbound::KEEP_ALIVE,
+        serverbound::KEEP_ALIVE,
+        "play keep alive uses one id per direction; the server checks the echo id"
+    );
+    assert_ne!(
+        clientbound::PING,
+        serverbound::PONG,
+        "play ping/pong uses one id per direction in 763"
+    );
+}
+
 #[test]
 fn chat_and_action_bar_payloads_match_fixtures() {
     let line = ChatLine::from_component(&Component::plain("Server restart in 5m"));
