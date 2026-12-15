@@ -67,6 +67,31 @@ pub struct ServerSettings {
     /// ascending and unique. Empty is the legal N = 0 scheduler set; I2 derives
     /// the real set from the world size.
     pub region_ids: Vec<u32>,
+    /// `Set Compression` threshold in payload bytes (I1). `-1` disables
+    /// compression, `0` compresses every frame, `1..=2097151` compresses frames
+    /// at or above the threshold. Default 256, the vanilla value.
+    #[serde(default = "default_compression_threshold")]
+    pub compression_threshold: i32,
+    /// Seconds between clientbound play keep-alives (I1). Default 15, the
+    /// vanilla interval.
+    #[serde(default = "default_keep_alive_secs")]
+    pub keep_alive_secs: u64,
+    /// Seconds an unanswered keep-alive may stay pending before the connection
+    /// is disconnected (I1). Default 30: two missed 15-second intervals.
+    #[serde(default = "default_keep_alive_timeout_secs")]
+    pub keep_alive_timeout_secs: u64,
+}
+
+fn default_compression_threshold() -> i32 {
+    256
+}
+
+fn default_keep_alive_secs() -> u64 {
+    15
+}
+
+fn default_keep_alive_timeout_secs() -> u64 {
+    30
 }
 
 impl ServerSettings {
@@ -116,6 +141,23 @@ impl ServerSettings {
         if self.region_ids.windows(2).any(|pair| pair[0] >= pair[1]) {
             return Err(ConfigError::Invalid(
                 "server.region_ids must be strictly ascending and unique".into(),
+            ));
+        }
+        // A frame payload can never exceed the protocol 763 21-bit length field,
+        // so a larger threshold would silently never compress anything.
+        if !(-1..=2_097_151).contains(&self.compression_threshold) {
+            return Err(ConfigError::Invalid(
+                "server.compression_threshold must be -1 (off) or 0..=2097151".into(),
+            ));
+        }
+        if !(1..=600).contains(&self.keep_alive_secs) {
+            return Err(ConfigError::Invalid(
+                "server.keep_alive_secs must be in 1..=600".into(),
+            ));
+        }
+        if !(self.keep_alive_secs..=3600).contains(&self.keep_alive_timeout_secs) {
+            return Err(ConfigError::Invalid(
+                "server.keep_alive_timeout_secs must be >= keep_alive_secs and <= 3600".into(),
             ));
         }
         Ok(())

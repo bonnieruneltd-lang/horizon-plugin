@@ -10,13 +10,16 @@
 
 mod common;
 
-use common::{encode_hex, fixture_hex};
+use common::{assert_bytes_eq, encode_hex, fixture_hex};
 use horizon_core::wire::{
     read_string, read_string_with_limit, write_string, VarInt, VarLong, WireError, MAX_STRING_BYTES,
 };
 use horizon_server::net::frame::{self, FrameError, MAX_FRAME_LEN};
 use horizon_server::net::handshake::{Handshake, HandshakeError, NextState};
-use horizon_server::net::state::{self, handshaking, status, ClientboundId, ServerboundId};
+use horizon_server::net::login::{self as login_codec, LoginStart};
+use horizon_server::net::state::{
+    self, handshaking, login as login_ids, status, ClientboundId, ServerboundId,
+};
 
 #[test]
 fn varint_golden_bytes() {
@@ -309,5 +312,208 @@ fn handshake_rejects_malformed_payloads() {
             len: 256,
             max: 255
         }))
+    );
+}
+#[test]
+fn i1_login_ids_are_state_scoped_and_pinned() {
+    // Login is the server's own framing (lead developer's I1 contract); play
+    // ids come from `horizon_ui::proto` and are asserted there.
+    assert_eq!(login_ids::DISCONNECT, ClientboundId(0x00));
+    assert_eq!(login_ids::ENCRYPTION_REQUEST, ClientboundId(0x01));
+    assert_eq!(login_ids::SUCCESS, ClientboundId(0x02));
+    assert_eq!(login_ids::SET_COMPRESSION, ClientboundId(0x03));
+    assert_eq!(login_ids::PLUGIN_REQUEST, ClientboundId(0x04));
+    assert_eq!(login_ids::LOGIN_START, ServerboundId(0x00));
+    assert_eq!(login_ids::ENCRYPTION_RESPONSE, ServerboundId(0x01));
+    assert_eq!(login_ids::PLUGIN_RESPONSE, ServerboundId(0x02));
+    // `0x00` means three different packets; the state module keeps them apart.
+    assert_eq!(login_ids::DISCONNECT.0, status::STATUS_RESPONSE.0);
+    assert_eq!(login_ids::LOGIN_START.0, handshaking::HANDSHAKE.0);
+    assert_eq!(login_ids::DISCONNECT.0, login_ids::LOGIN_START.0);
+}
+
+#[test]
+fn i1_set_compression_golden_bytes() {
+    // `VarInt(0x03) || VarInt(threshold)`, written out from the layout.
+    let payload = login_codec::encode_set_compression(256);
+    assert_eq!(encode_hex(&payload), "038002");
+    assert_eq!(
+        login_codec::encode_set_compression(0),
+        vec![0x03, 0x00],
+        "threshold 0 compresses every frame"
+    );
+    assert_eq!(
+        login_codec::encode_set_compression(2_097_151),
+        vec![0x03, 0xff, 0xff, 0x7f],
+        "the largest legal threshold"
+    );
+
+    // Committed as a fixture: the frame a client actually receives.
+    let framed = frame::encode_frame(&payload).expect("frame");
+    assert_eq!(encode_hex(&framed), "03038002");
+    assert_bytes_eq(
+        &framed,
+        &fixture_hex("set_compression_256"),
+        "Set Compression frame drifted from the fixture",
+    );
+}
+
+#[test]
+fn i1_login_fixtures_decode_and_re_encode() {
+    let handshake = fixture_hex("handshake_login");
+    let (length, prefix) = frame::decode_length_prefix(&handshake).expect("prefix");
+    assert_eq!((length, prefix), (16, 1));
+    let decoded = Handshake::decode(&handshake[prefix..]).expect("handshake");
+    assert_eq!(decoded.protocol, 763);
+    assert_eq!(decoded.next_state, NextState::Login);
+    assert_eq!(
+        decoded.encode().expect("re-encode"),
+        handshake[prefix..].to_vec()
+    );
+
+    let start = fixture_hex("login_start_steve");
+    let (length, prefix) = frame::decode_length_prefix(&start).expect("prefix");
+    assert_eq!((length, prefix), (8, 1));
+    let decoded = LoginStart::decode(&start[prefix..]).expect("login start");
+    assert_eq!(decoded.name, "Steve");
+    assert_eq!(decoded.uuid, None);
+    assert_eq!(
+        decoded.resolved_uuid(),
+        [
+            0x56, 0x27, 0xdd, 0x98, 0xe6, 0xbe, 0x3c, 0x21, 0xb8, 0xa8, 0xe9, 0x23, 0x44, 0x18,
+            0x36, 0x41
+        ],
+        "offline UUID for Steve"
+    );
+    assert_eq!(
+        decoded.encode().expect("re-encode"),
+        start[prefix..].to_vec()
+    );
+}
+
+#[test]
+fn i1_login_start_with_the_uuid_flag_is_pinned_and_ignored() {
+    // Both documented forms are golden: flag 0 (`login_start_steve.hex`) and
+    // flag 1 (this fixture). The client-supplied UUID is decoded, but offline
+    // mode always assigns the name-derived one — a client cannot choose its id.
+    let with_uuid = fixture_hex("login_start_steve_uuid");
+    let (length, prefix) = frame::decode_length_prefix(&with_uuid).expect("prefix");
+    assert_eq!((length, prefix), (24, 1));
+    assert_eq!(with_uuid.len(), prefix + length);
+
+    let decoded = LoginStart::decode(&with_uuid[prefix..]).expect("login start with uuid");
+    assert_eq!(decoded.name, "Steve");
+    assert_eq!(decoded.uuid, Some([0x11; 16]));
+    assert_eq!(
+        decoded.resolved_uuid(),
+        horizon_server::net::uuid::offline_uuid("Steve"),
+        "the claimed UUID never wins over the offline derivation"
+    );
+    assert_eq!(
+        decoded.encode().expect("re-encode"),
+        with_uuid[prefix..].to_vec()
+    );
+
+    // The payload layout, byte for byte: id, name string, flag 1, 16 uuid bytes.
+    assert_eq!(with_uuid[1], 0x00);
+    assert_eq!(with_uuid[2], 0x05);
+    assert_eq!(&with_uuid[3..8], b"Steve");
+    assert_eq!(with_uuid[8], 0x01);
+    assert_eq!(&with_uuid[9..25], &[0x11; 16][..]);
+}
+
+#[test]
+fn i1_play_ids_match_the_documented_763_table() {
+    // `horizon_ui::proto` is the source of the play id table (ADR-0001 §2); this
+    // is the server-side cross-check against the documented protocol-763 values,
+    // so a drift in either direction fails here. Documented 1.20.1 (763) table,
+    // confirmed by the archived wiki.vg page for 763 and the 1.20 machine
+    // readable protocol data: play Disconnect 0x1A, Keep Alive 0x23, Chunk Data
+    // and Update Light 0x24, Update Light 0x27, Login 0x28, serverbound Keep
+    // Alive 0x12. Protocol 764 (1.20.2) inserts Chunk Batch Finished/Start at
+    // 0x0C/0x0D and shifts this range by one (0x1B/0x24/0x25/0x29, echo 0x14);
+    // pinning the echo as well as the clientbound ids makes a spliced table fail
+    // here instead of on a live client.
+    assert_eq!(horizon_ui::clientbound::DISCONNECT, 0x1A);
+    assert_eq!(horizon_ui::clientbound::KEEP_ALIVE, 0x23);
+    assert_eq!(horizon_ui::clientbound::CHUNK_DATA, 0x24);
+    assert_eq!(horizon_ui::clientbound::UPDATE_LIGHT, 0x27);
+    assert_eq!(horizon_ui::clientbound::JOIN_GAME, 0x28);
+    assert_eq!(horizon_ui::serverbound::KEEP_ALIVE, 0x12);
+
+    // Anchors merged in I0 sit on either side of that range, so the block
+    // cannot be shifted as a whole.
+    assert_eq!(horizon_ui::clientbound::BOSS_BAR, 0x0B);
+    assert_eq!(horizon_ui::clientbound::OPEN_SCREEN, 0x30);
+    assert_eq!(horizon_ui::clientbound::SYSTEM_CHAT_MESSAGE, 0x64);
+
+    // The login ids the server owns are state-scoped separately.
+    assert_ne!(login_ids::DISCONNECT.0, horizon_ui::clientbound::DISCONNECT);
+}
+
+#[test]
+fn i1_login_success_is_uuid_name_and_zero_properties() {
+    let uuid = horizon_server::net::uuid::offline_uuid("Steve");
+    let payload = horizon_server::net::login::encode_login_success(&uuid, "Steve").expect("encode");
+    let mut expected = vec![0x02];
+    expected.extend_from_slice(&uuid);
+    expected.push(0x05);
+    expected.extend_from_slice(b"Steve");
+    expected.push(0x00);
+    assert_bytes_eq(&payload, &expected, "Login Success layout");
+    assert_eq!(payload.len(), 24);
+}
+
+#[test]
+fn i1_compressed_frame_shape_is_pinned_where_it_is_stable() {
+    use horizon_server::net::compression::{decode_payload, encode_payload, CompressionError};
+
+    // Deflate output is implementation-defined (flate2 may use zlib-rs or
+    // miniz), so the *compressed bytes* are not pinned. What is pinned: the
+    // declared-length prefix, that the body is a zlib stream, and that the round
+    // trip is exact.
+    let payload = vec![0x5au8; 1024];
+    let encoded = encode_payload(&payload, Some(256)).expect("encode");
+    let (declared, used) = VarInt::read_from(&encoded).expect("prefix");
+    assert_eq!(declared.value(), 1024);
+    assert_eq!(encoded[used], 0x78, "zlib CMF byte");
+    assert_eq!(
+        decode_payload(&encoded, 4096, Some(256)).expect("decode"),
+        payload
+    );
+
+    // Below the threshold: the `0` sentinel and the raw packet.
+    let small = vec![0x24u8; 8];
+    let encoded = encode_payload(&small, Some(256)).expect("encode");
+    assert_eq!(encoded[0], 0x00);
+    assert_eq!(&encoded[1..], &small[..]);
+
+    // A frame declaring more than the cap is refused before allocation.
+    let mut bomb = VarInt::new(i32::MAX).to_bytes();
+    bomb.extend_from_slice(&[0x78, 0x9c, 0x03, 0x00]);
+    assert_eq!(
+        decode_payload(&bomb, 1024, Some(256)),
+        Err(CompressionError::TooLarge {
+            declared: i32::MAX as usize,
+            max: 1024
+        })
+    );
+}
+
+#[test]
+fn a_negative_frame_length_cannot_be_expressed_in_the_21_bit_prefix() {
+    // `VarInt(-1)` is five bytes, and the prefix decoder only ever looks at
+    // three, so a negative length is unreachable from the wire. The
+    // `FrameError::NegativeLength` arm stays as defence in depth; this pins the
+    // reason it is not reachable.
+    assert_eq!(VarInt::new(-1).to_bytes().len(), 5);
+    assert!(matches!(
+        frame::decode_length_prefix(&VarInt::new(-1).to_bytes()),
+        Err(FrameError::LengthPrefixTooLong)
+    ));
+    // Within three bytes the largest value is 2^21 - 1, which is the cap.
+    assert_eq!(
+        frame::decode_length_prefix(&[0xff, 0xff, 0x7f]).expect("max"),
+        (MAX_FRAME_LEN, 3)
     );
 }

@@ -149,7 +149,7 @@ pub enum StatusError {
     Handshake(#[from] HandshakeError),
 }
 
-/// Serves one status connection and closes it.
+/// Serves one status connection and closes it (I0 one-call API).
 ///
 /// Every read is bounded by [`MAX_STATUS_FRAME`] and by
 /// [`STATUS_IDLE_TIMEOUT`], so a silent or hostile peer costs one bounded
@@ -158,10 +158,22 @@ pub async fn serve_connection(
     mut stream: TcpStream,
     info: Arc<StatusInfo>,
 ) -> Result<StatusOutcome, StatusError> {
-    stream.set_nodelay(true).ok();
-
     let payload = read_bounded(&mut stream).await?;
     let handshake = Handshake::decode(&payload)?;
+    serve_after_handshake(stream, &handshake, info).await
+}
+
+/// Plays one `status` conversation after the handshake has already been read.
+///
+/// Split out in I1 so [`crate::net::connection`] can dispatch on
+/// `handshake.next_state` without reading the handshake twice. The I0 wrapper
+/// [`serve_connection`] keeps the original one-call API.
+pub async fn serve_after_handshake(
+    mut stream: TcpStream,
+    handshake: &Handshake,
+    info: Arc<StatusInfo>,
+) -> Result<StatusOutcome, StatusError> {
+    stream.set_nodelay(true).ok();
     if handshake.next_state == NextState::Login {
         return Ok(StatusOutcome::LoginNotSupported);
     }

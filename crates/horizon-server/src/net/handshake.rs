@@ -12,6 +12,15 @@ use thiserror::Error;
 /// Documented cap for the handshake server address (`String (255)`).
 pub const HANDSHAKE_HOST_MAX_BYTES: usize = 255;
 
+/// Largest handshake frame the server reads: 4 KiB.
+///
+/// A handshake is at most `id + protocol + 2 + 255 + 2 + next_state` = 266 bytes,
+/// so 4 KiB is generous. The cap must be **per state**: reading the handshake
+/// with the global 2 MiB [`crate::net::frame::MAX_FRAME_LEN`] lets a 3-byte
+/// prefix (`ff ff 7f`) reserve 2 MiB of address space on every connection and
+/// hold it for the whole handshake idle timeout (PROBE-0001).
+pub const MAX_HANDSHAKE_FRAME: usize = 4_096;
+
 /// The state the client asks for after the handshake.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NextState {
@@ -92,5 +101,29 @@ impl Handshake {
         };
         VarInt::new(next_state).write_to(&mut out);
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::net::frame::MAX_FRAME_LEN;
+
+    /// `id(1) + protocol(5) + host len(2) + host(255) + port(2) + next state(1)`.
+    const LARGEST_LEGAL_HANDSHAKE: usize = 1 + 5 + 2 + HANDSHAKE_HOST_MAX_BYTES + 2 + 1;
+
+    #[test]
+    fn the_handshake_cap_fits_a_legal_handshake_and_not_a_hostile_one() {
+        // Compile-time pins, deliberately: a constant that breaks the PROBE-0001
+        // contract must fail the build, not a runtime test on one code path.
+        const { assert!(LARGEST_LEGAL_HANDSHAKE == 266) };
+        const { assert!(MAX_HANDSHAKE_FRAME > LARGEST_LEGAL_HANDSHAKE) };
+        const {
+            assert!(
+                MAX_HANDSHAKE_FRAME < MAX_FRAME_LEN,
+                "the handshake must not inherit the 2 MiB play cap: a `ff ff 7f` prefix \
+                 would reserve 2 MiB per connection (PROBE-0001)"
+            )
+        };
     }
 }

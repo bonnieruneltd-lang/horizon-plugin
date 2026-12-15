@@ -8,13 +8,24 @@
 //!   the socket reads; it is private to this crate and never exposes a socket to
 //!   the UI crate.
 //!
-//! I0 implements `handshaking` → `status` only ([`state`], [`handshake`],
-//! [`status`]). Login/play, compression and keep-alive are I1.
+//! I0 implemented `handshaking` → `status` ([`state`], [`handshake`], [`status`]).
+//! I1 adds `login` → `play`, zlib compression ([`compression`]), disconnects
+//! ([`disconnect`]) and offline-mode UUIDs ([`uuid`]).
+//!
+//! State-scoped ids: login-state ids are [`state::login`]; play-state ids are
+//! read from `horizon_ui::proto::{clientbound, serverbound}` and are not
+//! duplicated here.
 
+pub mod compression;
+pub mod connection;
+pub mod disconnect;
 pub mod frame;
 pub mod handshake;
+pub mod login;
+pub mod play;
 pub mod state;
 pub mod status;
+pub mod uuid;
 
 pub use horizon_core::wire::{
     read_string, read_string_with_limit, write_string, write_string_with_limit, VarInt, VarLong,

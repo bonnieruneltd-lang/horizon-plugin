@@ -7,9 +7,14 @@
 //! - the payload length is capped by [`MAX_FRAME_LEN`] and by the caller's
 //!   per-state cap, whichever is smaller.
 //!
+//! Compressed frames (after `Set Compression`) keep the same length prefix and
+//! add an inner `VarInt(uncompressed_length)`; [`crate::net::compression`]
+//! enforces that inner cap before allocating the output buffer.
+//!
 //! A malformed frame closes the connection with an error; it never panics and
 //! never grows a buffer past the cap.
 
+use crate::net::compression::{self, CompressionError};
 use horizon_core::wire::{VarInt, WireError};
 use std::io;
 use thiserror::Error;
@@ -34,6 +39,8 @@ pub enum FrameError {
     Truncated,
     #[error("wire error: {0}")]
     Wire(#[from] WireError),
+    #[error(transparent)]
+    Compression(#[from] CompressionError),
     #[error("frame io error: {0}")]
     Io(#[from] io::Error),
 }
@@ -81,6 +88,21 @@ pub fn decode_length_prefix(input: &[u8]) -> Result<(usize, usize), FrameError> 
 
 /// Reads one frame, enforcing `max_len` (and the hard cap) before allocating.
 pub async fn read_frame(stream: &mut TcpStream, max_len: usize) -> Result<Vec<u8>, FrameError> {
+    read_frame_compressed(stream, max_len, None).await
+}
+
+/// Reads one frame in either wire format.
+///
+/// `compression = None` is the pre-`Set Compression` wire (I0). `Some(threshold)`
+/// is the post-`Set Compression` wire: the frame payload carries a
+/// `VarInt(uncompressed_length)` plus either the raw packet (`0`) or a zlib
+/// stream. [`crate::net::compression`] enforces the decompressed-size cap
+/// before it allocates, so a compression bomb costs at most `max_len` bytes.
+pub async fn read_frame_compressed(
+    stream: &mut TcpStream,
+    max_len: usize,
+    compression: Option<i32>,
+) -> Result<Vec<u8>, FrameError> {
     let cap = max_len.min(MAX_FRAME_LEN);
     let mut prefix = [0u8; MAX_LENGTH_PREFIX_BYTES];
     let mut filled = 0usize;
@@ -102,15 +124,29 @@ pub async fn read_frame(stream: &mut TcpStream, max_len: usize) -> Result<Vec<u8
     }
     let mut payload = vec![0u8; length];
     stream.read_exact(&mut payload).await.map_err(map_eof)?;
-    Ok(payload)
+    Ok(compression::decode_payload(&payload, cap, compression)?)
+}
+
+/// Writes one frame in either wire format and flushes it.
+///
+/// The uncompressed form is what I0 wrote byte for byte; the compressed form is
+/// `VarInt(uncompressed_length) || zlib`, or `VarInt(0) || packet` when the
+/// packet is below the negotiated threshold.
+pub async fn write_frame_compressed(
+    stream: &mut TcpStream,
+    payload: &[u8],
+    compression: Option<i32>,
+) -> Result<(), FrameError> {
+    let encoded = compression::encode_payload(payload, compression)?;
+    let framed = encode_frame(&encoded)?;
+    stream.write_all(&framed).await?;
+    stream.flush().await?;
+    Ok(())
 }
 
 /// Writes one frame (length prefix + payload) and flushes it.
 pub async fn write_frame(stream: &mut TcpStream, payload: &[u8]) -> Result<(), FrameError> {
-    let framed = encode_frame(payload)?;
-    stream.write_all(&framed).await?;
-    stream.flush().await?;
-    Ok(())
+    write_frame_compressed(stream, payload, None).await
 }
 
 fn map_eof(error: io::Error) -> FrameError {

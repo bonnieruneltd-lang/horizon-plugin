@@ -223,3 +223,85 @@ fn cli_accepts_only_config_and_reports_help_version() {
     assert!(expect(&["--bogus"]).is_err());
     assert_eq!(expect(&[]).expect("parse"), CliCommand::Run(Cli::default()));
 }
+
+#[test]
+fn i1_network_keys_are_additive_validated_and_default_safe() {
+    use std::time::Duration;
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    // Additive: a config without the three I1 keys still loads, with the
+    // documented vanilla defaults.
+    let without: String = DEFAULT_RULES_TOML
+        .lines()
+        .filter(|line| {
+            !line.starts_with("compression_threshold")
+                && !line.starts_with("keep_alive_secs")
+                && !line.starts_with("keep_alive_timeout_secs")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let path = write(dir.path(), &without);
+    let loaded = config::load_path(&path).expect("defaults apply");
+    assert_eq!(loaded.compression_threshold, 256);
+    assert_eq!(loaded.keep_alive_interval, Duration::from_secs(15));
+    assert_eq!(loaded.keep_alive_timeout, Duration::from_secs(30));
+
+    // `-1` disables compression; the value round-trips into the server config.
+    let off =
+        DEFAULT_RULES_TOML.replace("compression_threshold = 256", "compression_threshold = -1");
+    let path = write(dir.path(), &off);
+    assert_eq!(
+        config::load_path(&path)
+            .expect("-1 is legal")
+            .compression_threshold,
+        -1
+    );
+
+    // Out-of-range values are rejected with the field name in the message.
+    for (from, to, field) in [
+        (
+            "compression_threshold = 256",
+            "compression_threshold = -2",
+            "server.compression_threshold",
+        ),
+        (
+            "compression_threshold = 256",
+            "compression_threshold = 2097152",
+            "server.compression_threshold",
+        ),
+        (
+            "keep_alive_secs = 15",
+            "keep_alive_secs = 0",
+            "server.keep_alive_secs",
+        ),
+        (
+            "keep_alive_secs = 15",
+            "keep_alive_secs = 601",
+            "server.keep_alive_secs",
+        ),
+        (
+            "keep_alive_timeout_secs = 30",
+            "keep_alive_timeout_secs = 10",
+            "server.keep_alive_timeout_secs",
+        ),
+        (
+            "keep_alive_timeout_secs = 30",
+            "keep_alive_timeout_secs = 3601",
+            "server.keep_alive_timeout_secs",
+        ),
+    ] {
+        let message = must_fail(dir.path(), &DEFAULT_RULES_TOML.replace(from, to));
+        assert!(
+            message.contains(field),
+            "expected {field} in the rejection, got: {message}"
+        );
+    }
+
+    // Still strict: an unknown key in `[server]` is refused, not ignored.
+    let unknown = DEFAULT_RULES_TOML.replace(
+        "compression_threshold = 256",
+        "compression_threshold = 256\ncompression_bomb_allowance = 1",
+    );
+    let message = must_fail(dir.path(), &unknown);
+    assert!(message.contains("compression_bomb_allowance"), "{message}");
+}

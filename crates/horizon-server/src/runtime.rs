@@ -9,7 +9,8 @@
 
 use crate::config::ServerConfig;
 use crate::logging;
-use crate::net::status::{self, StatusInfo, StatusOutcome};
+use crate::net::connection::{self, ConnectionContext, ConnectionOutcome};
+use crate::net::status::StatusInfo;
 use crate::region::{RegionReport, RegionSet};
 use crate::shutdown::{self, SignalEvent, FORCED_EXIT_CODE};
 use std::net::SocketAddr;
@@ -123,6 +124,7 @@ impl Server {
         logging::info(&format!("LISTENING {local_addr}"));
 
         let info = Arc::new(StatusInfo::from_config(&config));
+        let context = ConnectionContext::from_config(&config, Arc::clone(&info));
         let regions = RegionSet::build(
             &config.region_ids,
             config.rules.foundation.region.max_queued_tasks_per_region,
@@ -164,10 +166,14 @@ impl Server {
                                 }
                             };
                             accepted += 1;
-                            let info = Arc::clone(&info);
+                            let context = context.clone();
+                            let connection_shutdown = shutdown.clone();
                             connections.spawn(async move {
                                 let _permit = permit;
-                                log_status_result(peer, status::serve_connection(stream, info).await);
+                                log_connection_result(
+                                    peer,
+                                    connection::serve(stream, context, connection_shutdown).await,
+                                );
                             });
                         }
                         Err(error) => {
@@ -231,18 +237,23 @@ impl Server {
     }
 }
 
-fn log_status_result(peer: SocketAddr, result: Result<StatusOutcome, status::StatusError>) {
+fn log_connection_result(
+    peer: SocketAddr,
+    result: Result<ConnectionOutcome, connection::ConnectionError>,
+) {
     match result {
-        Ok(StatusOutcome::Pinged { payload }) => {
-            logging::info(&format!("status ping from {peer}: pong {payload}"))
+        Ok(outcome) => {
+            // For a login this is the `session end … ended=<reason>` line; the
+            // matching `login ok …` line was written by `connection::log_in` when
+            // `Login Success` went on the wire, so nothing is logged twice.
+            let summary = outcome.summary();
+            if matches!(&outcome, ConnectionOutcome::Refused { .. }) {
+                logging::warn(&format!("{peer}: {summary}"));
+            } else {
+                logging::info(&format!("{peer}: {summary}"));
+            }
         }
-        Ok(StatusOutcome::ClosedWithoutPing) => logging::info(&format!(
-            "status query from {peer}: closed after the response"
-        )),
-        Ok(StatusOutcome::LoginNotSupported) => logging::warn(&format!(
-            "login from {peer} refused: I0 serves handshake + status only"
-        )),
-        Err(error) => logging::warn(&format!("status connection from {peer} closed: {error}")),
+        Err(error) => logging::warn(&format!("{peer}: connection closed: {error}")),
     }
 }
 

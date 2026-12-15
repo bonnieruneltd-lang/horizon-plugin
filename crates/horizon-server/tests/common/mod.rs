@@ -399,3 +399,176 @@ fn pump(stream: impl Read + Send + 'static, sink: Arc<Mutex<Vec<String>>>) {
         }
     });
 }
+
+// ---------------------------------------------------------------------------
+// I1: a state-aware, compression-aware protocol client.
+//
+// The codec below is written **independently** of `horizon_server::net`: the
+// test client builds and reads the wire format itself (length prefix, inner
+// `VarInt(uncompressed_length)`, zlib), so a bug that cancels out on the server
+// side still fails here.
+// ---------------------------------------------------------------------------
+
+use flate2::read::ZlibDecoder;
+use flate2::write::ZlibEncoder;
+use flate2::Compression as FlateLevel;
+
+/// One client connection whose frame format follows the negotiated compression.
+pub struct ProtocolClient {
+    pub stream: TcpStream,
+    /// `None` before `Set Compression`; `Some(threshold)` afterwards.
+    pub compression: Option<i32>,
+}
+
+impl ProtocolClient {
+    pub fn connect(addr: SocketAddr) -> std::io::Result<Self> {
+        let stream = TcpStream::connect(addr)?;
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+        stream.set_nodelay(true)?;
+        Ok(Self {
+            stream,
+            compression: None,
+        })
+    }
+
+    /// Writes one frame payload in the current wire format.
+    pub fn send_frame(&mut self, payload: &[u8]) -> std::io::Result<()> {
+        let encoded = encode_payload(payload, self.compression);
+        let framed = horizon_server::net::frame::encode_frame(&encoded).map_err(map_err)?;
+        self.stream.write_all(&framed)?;
+        self.stream.flush()
+    }
+
+    /// Reads one frame payload in the current wire format.
+    pub fn read_frame(&mut self) -> std::io::Result<Vec<u8>> {
+        let (_, payload) = self.read_frame_raw()?;
+        decode_payload(&payload, self.compression).map_err(map_err)
+    }
+
+    /// Reads the next frame, or `None` when the peer closed first.
+    pub fn read_frame_or_eof(&mut self) -> std::io::Result<Option<Vec<u8>>> {
+        match self.read_frame() {
+            Ok(payload) => Ok(Some(payload)),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::UnexpectedEof
+                        | std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::ConnectionAborted
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Reads one raw frame, returning `(prefix, payload)`.
+    pub fn read_frame_raw(&mut self) -> std::io::Result<(Vec<u8>, Vec<u8>)> {
+        let mut prefix = Vec::new();
+        loop {
+            let mut byte = [0u8; 1];
+            self.stream.read_exact(&mut byte)?;
+            prefix.push(byte[0]);
+            if byte[0] & 0x80 == 0 {
+                break;
+            }
+            assert!(prefix.len() < 5, "length prefix longer than 5 bytes");
+        }
+        let (length, _) = VarInt::read_from(&prefix).map_err(map_err)?;
+        let length = length.value();
+        assert!(length >= 0, "negative frame length on the wire");
+        let mut payload = vec![0u8; length as usize];
+        self.stream.read_exact(&mut payload)?;
+        Ok((prefix, payload))
+    }
+
+    /// Switches the client to the compressed wire format after `Set Compression`.
+    pub fn enable_compression(&mut self, threshold: i32) {
+        self.compression = Some(threshold);
+    }
+
+    /// Writes raw bytes, bypassing the frame codec (abuse cases).
+    pub fn send_raw(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.stream.write_all(bytes)?;
+        self.stream.flush()
+    }
+
+    /// True when the peer closed the connection.
+    pub fn closed(&mut self) -> bool {
+        let mut probe = [0u8; 1];
+        match self.stream.read(&mut probe) {
+            Ok(0) => true,
+            Ok(_) => false,
+            Err(error) => matches!(
+                error.kind(),
+                std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::ConnectionAborted
+                    | std::io::ErrorKind::BrokenPipe
+                    | std::io::ErrorKind::UnexpectedEof
+                    | std::io::ErrorKind::WouldBlock
+            ),
+        }
+    }
+}
+
+fn map_err<E: std::fmt::Display>(error: E) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string())
+}
+
+/// Test-side encoder for the compressed frame format.
+pub fn encode_payload(payload: &[u8], compression: Option<i32>) -> Vec<u8> {
+    let threshold = match compression {
+        None => return payload.to_vec(),
+        Some(threshold) => threshold,
+    };
+    if payload.is_empty() || payload.len() < threshold as usize {
+        let mut out = VarInt::new(0).to_bytes();
+        out.extend_from_slice(payload);
+        return out;
+    }
+    let mut encoder = ZlibEncoder::new(Vec::new(), FlateLevel::default());
+    encoder.write_all(payload).expect("zlib write");
+    let compressed = encoder.finish().expect("zlib finish");
+    let mut out = VarInt::new(payload.len() as i32).to_bytes();
+    out.extend_from_slice(&compressed);
+    out
+}
+
+/// Test-side decoder for the compressed frame format.
+pub fn decode_payload(payload: &[u8], compression: Option<i32>) -> Result<Vec<u8>, String> {
+    let Some(threshold) = compression else {
+        return Ok(payload.to_vec());
+    };
+    let (declared, used) = VarInt::read_from(payload).map_err(|error| error.to_string())?;
+    let declared = declared.value();
+    if declared < 0 {
+        return Err(format!("negative uncompressed length {declared}"));
+    }
+    if declared == 0 {
+        return Ok(payload[used..].to_vec());
+    }
+    if (declared as usize) < threshold as usize {
+        return Err(format!(
+            "declared {declared} is below the {threshold} threshold"
+        ));
+    }
+    let mut out = Vec::with_capacity(declared as usize);
+    let mut decoder = ZlibDecoder::new(&payload[used..]);
+    decoder
+        .read_to_end(&mut out)
+        .map_err(|error| error.to_string())?;
+    if out.len() != declared as usize {
+        return Err(format!("declared {declared} bytes, inflated {}", out.len()));
+    }
+    Ok(out)
+}
+
+/// Decodes a disconnect payload: `VarInt(id) || String(reason JSON)`.
+pub fn decode_disconnect(payload: &[u8]) -> (i32, String) {
+    let (id, offset) = VarInt::read_from(payload).expect("disconnect id");
+    let (reason, used) = horizon_core::wire::read_string(&payload[offset..]).expect("reason");
+    assert_eq!(offset + used, payload.len(), "no trailing bytes");
+    (id.value(), reason)
+}

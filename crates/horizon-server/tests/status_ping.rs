@@ -18,7 +18,7 @@ use common::*;
 use horizon_core::wire::{VarInt, WireError, MAX_STRING_BYTES};
 use horizon_server::net::status::{encode_status_response, StatusInfo};
 use std::net::SocketAddr;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 struct Exchange {
     handshake: Vec<u8>,
@@ -148,9 +148,18 @@ async fn malformed_input_closes_the_connection_and_keeps_the_server_serving() {
 
     // Five-byte length prefix: protocol 763 writes at most three.
     assert_closed_after(addr, &[0xFF, 0xFF, 0xFF, 0xFF, 0x0F]);
-    // Length 2 097 151 (the hard cap) exceeds the status-state cap of 4 KiB, so
-    // it is refused *before* the body buffer is allocated.
+    // Length 2 097 151 (the 21-bit cap) exceeds the handshake-state cap of 4 KiB,
+    // so it is refused *before* the body buffer is allocated. The bound is the
+    // discriminator: reading this with the 2 MiB frame cap (PROBE-0001) would
+    // reserve the buffer and close only on the 5 s idle timeout.
+    let started = Instant::now();
     assert_closed_after(addr, &[0xFF, 0xFF, 0x7F]);
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "an over-cap handshake prefix must be refused before the body is awaited \
+         (took {:?}; the idle timeout is 5s)",
+        started.elapsed()
+    );
     // Frame length 2 but a handshake body that stops after the packet id.
     assert_closed_after(addr, &[0x02, 0x00, 0x00]);
     // An empty frame is not a handshake.
@@ -161,12 +170,24 @@ async fn malformed_input_closes_the_connection_and_keeps_the_server_serving() {
     unknown_id.extend_from_slice(&[0x01, 0x07]);
     assert_closed_after(addr, &unknown_id);
 
-    // A login handshake is refused: I1 owns login, and I0 must not pretend.
+    // A login handshake belongs to I1, and the status path must hand it over
+    // rather than answer or refuse it: `Login Start` therefore draws the login
+    // state's `Set Compression` — compression is on at the shipped threshold —
+    // not a status response. (In I0 this connection was refused; I1 serves it.)
     let mut login = StatusClient::connect(addr).expect("connect");
     login
         .handshake(763, "localhost", 25565, 2)
         .expect("send login handshake");
-    assert!(login.closed(), "login must be refused in I0");
+    login
+        .send_raw(&fixture_hex("login_start_steve"))
+        .expect("send Login Start");
+    let (_, set_compression) = login.read_frame().expect("login state answers");
+    assert_eq!(
+        i32::from(set_compression[0]),
+        horizon_server::net::state::login::SET_COMPRESSION.0,
+        "a login handshake is served by I1, not by the status path"
+    );
+    drop(login);
 
     // The server is still alive and still answers a clean exchange.
     let exchange = tokio::task::spawn_blocking(move || run_exchange(addr))
@@ -175,7 +196,7 @@ async fn malformed_input_closes_the_connection_and_keeps_the_server_serving() {
     assert_eq!(exchange.pong[1], 0x01);
 
     let report = server.shutdown().await.expect("clean shutdown");
-    // 5 malformed frames + 1 refused login + 1 clean exchange.
+    // 5 malformed frames + 1 login session (served by I1) + 1 clean exchange.
     assert_eq!(report.connections_accepted, 7);
     assert_eq!(report.save_hook_runs, 1);
 }

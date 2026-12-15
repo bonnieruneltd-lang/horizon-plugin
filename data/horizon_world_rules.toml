@@ -32,6 +32,15 @@ max_players = 20
 # Region ids owned by this process, one actor task each (strictly ascending).
 # I2 derives the real set from the world size.
 region_ids = [0]
+# Set Compression threshold in payload bytes (I1): -1 disables compression,
+# 0 compresses every frame, N compresses frames of N bytes or more. 256 is the
+# vanilla value. The decompressed size is capped separately and always enforced
+# before allocation (see net::compression), so this knob cannot open a bomb.
+compression_threshold = 256
+# Clientbound play keep-alive interval and the deadline for an unanswered one
+# (I1). Vanilla sends every 15 s and gives up after two missed intervals.
+keep_alive_secs = 15
+keep_alive_timeout_secs = 30
 
 [foundation]
 economy_ledger = true

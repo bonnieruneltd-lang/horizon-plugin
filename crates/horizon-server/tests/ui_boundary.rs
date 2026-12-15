@@ -172,3 +172,41 @@ fn no_presentation_surface_is_duplicated_in_the_server() {
         }
     }
 }
+
+/// Lead developer's I1 contract: `horizon_ui::proto` owns the protocol-763
+/// play-state id table; `net` must not grow a second one.
+///
+/// Two checks, both cheap and both about the *source*, not about behaviour:
+///
+/// 1. `net::state` defines the login id table (login framing is the server's)
+///    and no `play` id module;
+/// 2. any server source that names a play-state id constant (`KEEP_ALIVE`,
+///    `DISCONNECT`) in upper case also references `horizon_ui::proto`, i.e. the
+///    number is read from the UI crate rather than written down here.
+#[test]
+fn play_state_packet_ids_come_from_the_ui_crate_only() {
+    let state = std::fs::read_to_string(root().join("crates/horizon-server/src/net/state.rs"))
+        .expect("read net::state");
+    assert!(
+        state.contains("pub mod login"),
+        "net::state owns the login id table"
+    );
+    assert!(
+        !state.contains("pub mod play"),
+        "net::state must not define a play-state id table; horizon_ui::proto owns it"
+    );
+
+    let mut sources = Vec::new();
+    rust_sources(&root().join("crates/horizon-server/src"), &mut sources);
+    for path in sources {
+        let text = std::fs::read_to_string(&path).expect("read server source");
+        let names_a_play_id = text.contains("KEEP_ALIVE") || text.contains("PLAY_DISCONNECT");
+        if names_a_play_id {
+            assert!(
+                text.contains("horizon_ui::"),
+                "{} names a play-state packet id but does not read it from horizon_ui",
+                path.display()
+            );
+        }
+    }
+}

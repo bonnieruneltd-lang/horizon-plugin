@@ -183,6 +183,15 @@ pub struct ServerConfig {
     pub motd: String,
     pub max_players: u32,
     pub region_ids: Vec<RegionId>,
+    /// `[server].compression_threshold`: `-1` disables compression, otherwise
+    /// `Set Compression` is sent with this threshold. Resolved to `Option<i32>`
+    /// by [`crate::net::compression::mode`] at the use site.
+    pub compression_threshold: i32,
+    /// `[server].keep_alive_secs`: clientbound play keep-alive interval.
+    pub keep_alive_interval: Duration,
+    /// `[server].keep_alive_timeout_secs`: deadline for an unanswered
+    /// keep-alive before the connection is disconnected.
+    pub keep_alive_timeout: Duration,
 }
 
 impl ServerConfig {
@@ -228,6 +237,9 @@ impl ServerConfig {
             max_connections: settings.max_connections as usize,
             motd: settings.motd.clone(),
             max_players: settings.max_players,
+            compression_threshold: settings.compression_threshold,
+            keep_alive_interval: Duration::from_secs(settings.keep_alive_secs),
+            keep_alive_timeout: Duration::from_secs(settings.keep_alive_timeout_secs),
             region_ids: settings
                 .region_ids
                 .iter()
@@ -288,7 +300,8 @@ impl ServerConfig {
     pub fn config_line(&self) -> String {
         format!(
             "config path={} protocol={} version={} bind={} workers={} regions={} \
-             max_connections={} max_players={} drain={}s motd={:?} flags_enabled={}",
+             max_connections={} max_players={} drain={}s compression_threshold={} \
+             keep_alive={}s/{}s motd={:?} flags_enabled={}",
             self.path.display(),
             self.rules.meta.protocol,
             self.rules.meta.minecraft_version,
@@ -298,6 +311,9 @@ impl ServerConfig {
             self.max_connections,
             self.max_players,
             self.shutdown_drain.as_secs(),
+            self.compression_threshold,
+            self.keep_alive_interval.as_secs(),
+            self.keep_alive_timeout.as_secs(),
             self.motd,
             self.feature_flags_enabled().len()
         )
