@@ -188,6 +188,13 @@ impl ClickWindow {
         if view.locked() {
             return ClickOutcome::Rejected(RejectReason::ContainerLocked);
         }
+        // Slot validation comes before mode semantics: a click that names no
+        // slot we own is refused the same way in every mode, whatever stack the
+        // client claims to carry. "Outside the window" must never fall through
+        // to a mode handler that could read it as a drop or as "nothing to do".
+        if self.target_slot(view).is_none() {
+            return ClickOutcome::Rejected(self.slot_rejection());
+        }
         let carried = match carried_stack(self.carried.as_ref()) {
             Ok(carried) => carried,
             Err(reason) => return ClickOutcome::Rejected(reason),
@@ -405,6 +412,12 @@ impl ClickWindow {
             let mut destination = other.clone();
             destination.count = other.count.saturating_add(moved);
             destination.slot = slot_byte(target);
+            // Merging is still a deposit into the destination slot: a slot that
+            // refuses the item must not be used, or a shift-click would write
+            // where the backing inventory never accepted it (item loss).
+            if !view.accepts(target, &destination) {
+                continue;
+            }
             let source_after = remainder(&current, moved);
             return self.applied(
                 vec![

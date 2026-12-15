@@ -117,3 +117,50 @@ fn republishing_produces_a_new_hash_and_names_both() {
     assert!(!notice.encode_payload().is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn the_served_bytes_decide_the_hash_not_the_manifest() {
+    // What a republish between the manifest read and the byte read looks like:
+    // the offer still advertises pack A while the host would serve pack B.
+    let offer = horizon_customitems::ResourcePackOffer {
+        url: "http://127.0.0.1:8080/pack.zip".to_string(),
+        hash: pack_hash(),
+        prompt: "Horizon resource pack".to_string(),
+        forced: false,
+    };
+    let second_bytes = b"horizon-pack-fixture-v2";
+    match PackPrompt::from_offer(&offer, second_bytes, &pack_settings(true)) {
+        Err(PackUiError::HashMismatch { shown, actual }) => {
+            assert_eq!(shown, pack_hash());
+            assert_eq!(actual, horizon_customitems::sha1_hex(second_bytes));
+        }
+        other => panic!("expected HashMismatch, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_admin_prompt_with_markup_is_sent_as_literal_text_with_a_plain_fallback() {
+    let offer = horizon_customitems::ResourcePackOffer {
+        url: "http://127.0.0.1:8080/pack.zip".to_string(),
+        hash: pack_hash(),
+        prompt: "<red>Install the pack</red>".to_string(),
+        forced: true,
+    };
+    let prompt =
+        PackPrompt::from_offer(&offer, &pack_bytes(), &pack_settings(true)).expect("offer");
+    // The prompt is a literal text component: the UI never parses config text as
+    // MiniMessage, so it cannot colour or link the player's screen.
+    assert!(
+        !prompt.prompt_json.contains("\"color\":\"red\""),
+        "{}",
+        prompt.prompt_json
+    );
+    assert!(
+        prompt.prompt_json.contains("Install the pack"),
+        "{}",
+        prompt.prompt_json
+    );
+    assert!(prompt.to_plain().contains("<red>Install the pack</red>"));
+    assert!(prompt.to_plain().contains("forced"));
+    assert!(!prompt.encode_payload().is_empty());
+}

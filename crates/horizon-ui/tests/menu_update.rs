@@ -6,8 +6,9 @@ mod common;
 use common::*;
 use horizon_blockentity::ItemStack;
 use horizon_ui::{
-    mode, ChatLine, ClickOutcome, ClickWindow, ItemIds, MenuSlot, MenuSlotUpdate, MenuUpdateError,
-    MenuWindow, RejectReason, SlotChange, WindowSession,
+    mode, ChatLine, ClickOutcome, ClickWindow, ItemIdentity, ItemIds, ItemNames, MenuSlot,
+    MenuSlotUpdate, MenuUpdateError, MenuWindow, PayloadReader, PayloadWriter, RejectReason,
+    SlotChange, SlotStack, WindowSession,
 };
 
 struct Ids;
@@ -17,6 +18,7 @@ impl ItemIds for Ids {
         match id {
             "minecraft:stone" => Some(1),
             "minecraft:dirt" => Some(9),
+            "minecraft:diamond_sword" => Some(5),
             _ => None,
         }
     }
@@ -272,4 +274,219 @@ fn cursor_payload_matches_fixture_and_sets_the_dash_one_header() {
         unknown,
         MenuUpdateError::UnknownItem("minecraft:unknown".to_string())
     );
+}
+
+struct Names;
+
+impl ItemNames for Names {
+    fn name_of(&self, item_id: i32) -> Option<&str> {
+        match item_id {
+            1 => Some("minecraft:stone"),
+            5 => Some("minecraft:diamond_sword"),
+            9 => Some("minecraft:dirt"),
+            _ => None,
+        }
+    }
+}
+
+/// Window whose slots carry the registry ids the `Ids` table actually reports,
+/// so payload bytes can be decoded back into items.
+fn window_ids(state_id: i32, slots: Vec<Option<ItemStack>>) -> MenuWindow {
+    let slots = slots
+        .into_iter()
+        .enumerate()
+        .map(|(index, stack)| match stack {
+            Some(stack) => {
+                let item_id = Ids.id_of(&stack.id).expect("item is in the test registry");
+                MenuSlot::from_stack(index as u16, &stack, item_id)
+            }
+            None => MenuSlot::empty(index as u16),
+        })
+        .collect();
+    MenuWindow::new(1, state_id, ChatLine::text("Chest"), slots)
+}
+
+/// Protocol 763 `Slot` bytes for one snapshot slot.
+fn slot_bytes(slot: &MenuSlot) -> Vec<u8> {
+    let mut writer = PayloadWriter::new();
+    writer.slot(slot.item_id, slot.count, slot.nbt.as_ref());
+    writer.into_vec()
+}
+
+/// Decodes a `Set Container Slot` payload back into the item it describes.
+fn decode_slot(payload: &[u8]) -> (u8, i32, i16, Option<SlotStack>) {
+    let mut reader = PayloadReader::new(payload);
+    let window = reader.read_u8().expect("window id");
+    let state = reader.read_var_int().expect("state id");
+    let slot = reader.read_i16().expect("slot index");
+    let item = reader.read_slot(&Names).expect("slot item");
+    reader.finish().expect("no trailing bytes");
+    (window, state, slot, item)
+}
+
+#[test]
+fn a_slot_change_keeps_every_field_the_client_needs() {
+    let sword = stack(0, "minecraft:diamond_sword", 1)
+        .with_damage(7)
+        .with_custom_name(r#"{"text":"Ruby"}"#);
+    let source = window_ids(4, vec![None, Some(stack(1, "minecraft:stone", 3))]);
+    let backing = view(vec![None, Some(stack(1, "minecraft:stone", 3))]);
+    let mut click = ClickWindow::new(1, 4, 0, 0, mode::NORMAL, None);
+    click.carried = Some(SlotStack::from_stack(&sword, 5));
+    let outcome = click.resolve(&backing, &session());
+    let update = source.apply(&outcome, &Ids, None).expect("update");
+
+    // The new snapshot equals a window built from the planned stack: id,
+    // registry id, count, damage, custom name, NBT and identity hash survive.
+    assert_eq!(update.window.slots[0], MenuSlot::from_stack(0, &sword, 5));
+    assert_eq!(
+        update.window.slots[0].custom_name.as_deref(),
+        Some(r#"{"text":"Ruby"}"#)
+    );
+    assert_eq!(update.window.slots[0].damage, 7);
+
+    // ... and the minimal payload carries the same fields on the wire.
+    assert_eq!(update.slot_updates.len(), 1);
+    let (window, state, slot, item) = decode_slot(&update.slot_updates[0].payload);
+    assert_eq!((window, state, slot), (1, 5, 0));
+    assert_eq!(
+        item,
+        Some(SlotStack {
+            name: "minecraft:diamond_sword".to_string(),
+            item_id: 5,
+            count: 1,
+            nbt: sword.tag.clone(),
+        })
+    );
+}
+
+#[test]
+fn minimal_slot_updates_match_the_full_content_payload() {
+    let sword = stack(0, "minecraft:diamond_sword", 1).with_damage(9);
+    let source = window_ids(4, vec![Some(sword.clone()), None]);
+    let backing = view(vec![Some(sword.clone()), None]);
+    let outcome = pick_up(0).resolve(&backing, &session());
+    let update = source.apply(&outcome, &Ids, None).expect("update");
+    let next = update.window.clone();
+
+    // The full content payload is exactly: header, then one slot encoding per
+    // index, then the empty cursor.
+    let mut expected = Vec::new();
+    let mut header = PayloadWriter::new();
+    header.u8(next.window_id as u8);
+    header.var_int(next.state_id);
+    header.var_int(next.slots.len() as i32);
+    expected.extend_from_slice(&header.into_vec());
+    for slot in &next.slots {
+        expected.extend_from_slice(&slot_bytes(slot));
+    }
+    expected.push(0);
+    assert_eq!(next.encode_container_content(), expected);
+
+    // Each minimal slot update is the same slot encoding behind its own header,
+    // so the minimal set can never disagree with the full payload.
+    assert!(!update.slot_updates.is_empty());
+    for slot_update in &update.slot_updates {
+        let slot = &next.slots[slot_update.slot as usize];
+        let mut expected_slot = PayloadWriter::new();
+        expected_slot.u8(next.window_id as u8);
+        expected_slot.var_int(next.state_id);
+        expected_slot.i16(slot.slot as i16);
+        expected_slot.slot(slot.item_id, slot.count, slot.nbt.as_ref());
+        assert_eq!(slot_update.payload, expected_slot.into_vec());
+
+        let tail = slot_bytes(slot);
+        assert_eq!(
+            &slot_update.payload[slot_update.payload.len() - tail.len()..],
+            tail.as_slice()
+        );
+    }
+}
+
+#[test]
+fn replaying_an_applied_plan_is_refused() {
+    let source = window_ids(
+        4,
+        vec![
+            Some(stack(0, "minecraft:stone", 10)),
+            Some(stack(1, "minecraft:stone", 40)),
+        ],
+    );
+    let backing = view(vec![
+        Some(stack(0, "minecraft:stone", 10)),
+        Some(stack(1, "minecraft:stone", 40)),
+    ]);
+    let double = ClickWindow::new(1, 4, 0, 0, mode::DOUBLE, None);
+    let outcome = double.resolve(&backing, &session());
+    let carried = match &outcome {
+        ClickOutcome::Applied { carried_after, .. } => carried_after.clone(),
+        other => panic!("expected Applied, got {other:?}"),
+    };
+
+    let first = source.apply(&outcome, &Ids, None).expect("first apply");
+    assert_eq!(first.window.state_id, 5);
+    assert_eq!(total(&first.window, carried.as_ref()), 50);
+
+    // The same plan delivered twice hits the window that already advanced, so a
+    // double click cannot move twice.
+    assert_eq!(
+        first.window.apply(&outcome, &Ids, None).unwrap_err(),
+        MenuUpdateError::StateMismatch {
+            expected: 5,
+            actual: 4
+        }
+    );
+    assert_eq!(total(&first.window, carried.as_ref()), 50);
+    assert_eq!(total(&source, None), 50);
+}
+
+#[test]
+fn a_plan_computed_from_another_view_is_refused() {
+    let source = window_ids(4, vec![Some(stack(0, "minecraft:stone", 10)), None]);
+    // A plan that thinks slot 0 is empty would silently drop the stone.
+    let stale = ClickOutcome::Applied {
+        window_id: 1,
+        state_id: 4,
+        changes: vec![SlotChange {
+            slot: 0,
+            before: None,
+            after: None,
+        }],
+        carried_after: None,
+    };
+    assert_eq!(
+        source.apply(&stale, &Ids, None).unwrap_err(),
+        MenuUpdateError::SlotMismatch {
+            slot: 0,
+            current: "minecraft:stone".to_string(),
+            planned: "<empty>".to_string(),
+        }
+    );
+
+    // A plan that thinks an empty slot holds an item would invent one.
+    let phantom = ClickOutcome::Applied {
+        window_id: 1,
+        state_id: 4,
+        changes: vec![SlotChange {
+            slot: 1,
+            before: Some(ItemIdentity {
+                id: "minecraft:stone".to_string(),
+                nbt: None,
+            }),
+            after: Some(stack(1, "minecraft:stone", 10)),
+        }],
+        carried_after: None,
+    };
+    assert_eq!(
+        source.apply(&phantom, &Ids, None).unwrap_err(),
+        MenuUpdateError::SlotMismatch {
+            slot: 1,
+            current: "<empty>".to_string(),
+            planned: "minecraft:stone".to_string(),
+        }
+    );
+
+    // The snapshot is a value: a refused plan changed nothing.
+    assert_eq!(source.slots[0].count, 10);
+    assert!(source.slots[1].is_empty());
 }

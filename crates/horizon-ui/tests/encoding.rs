@@ -303,6 +303,38 @@ fn click_window_payload_matches_fixture_and_round_trips() {
     assert!(unknown.is_err());
 }
 
+#[test]
+fn a_decoded_outside_click_cannot_invent_items() {
+    // A hostile client can send any slot number it likes; decoding it and
+    // resolving it must still be a refusal that moves nothing.
+    let outside = ClickWindow::new(
+        1,
+        4,
+        horizon_ui::OUTSIDE_SLOT,
+        0,
+        horizon_ui::mode::NORMAL,
+        Some(SlotStack {
+            name: "minecraft:stone".to_string(),
+            item_id: 1,
+            count: 32,
+            nbt: None,
+        }),
+    );
+    let decoded = ClickWindow::decode_payload(&outside.encode_payload(), &Names).expect("decode");
+    assert_eq!(decoded.slot, horizon_ui::OUTSIDE_SLOT);
+
+    let view = TestView::new(vec![Some(stack(0, "minecraft:stone", 10))]);
+    let session = horizon_ui::WindowSession {
+        window_id: 1,
+        state_id: 4,
+    };
+    assert_eq!(
+        decoded.resolve(&view, &session),
+        horizon_ui::ClickOutcome::Rejected(horizon_ui::RejectReason::OutsideWindow)
+    );
+    assert_eq!(view.total(), 10);
+}
+
 struct Names;
 
 impl horizon_ui::ItemNames for Names {

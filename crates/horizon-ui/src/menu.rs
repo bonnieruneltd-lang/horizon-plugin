@@ -267,6 +267,14 @@ pub enum MenuUpdateError {
     UnknownItem(String),
     #[error("slot {slot} is outside the {size}-slot window")]
     SlotOutOfBounds { slot: u16, size: usize },
+    #[error(
+        "slot {slot} holds {current}, but the click plan was computed from {planned}; re-resolve it"
+    )]
+    SlotMismatch {
+        slot: u16,
+        current: String,
+        planned: String,
+    },
     #[error("stack count {0} cannot be sent in a slot")]
     InvalidCount(u8),
     #[error("click plan is for window {actual}, but window {expected} is open")]
@@ -336,7 +344,10 @@ impl MenuWindow {
     /// payloads that bring the client in line.
     ///
     /// A plan for another window or state is refused: applying a stale plan is
-    /// how duplications happen, so the caller must re-resolve instead.
+    /// how duplications happen, so the caller must re-resolve instead. The same
+    /// goes for a plan whose `before` disagrees with the slot contents: it was
+    /// computed against a different view, and applying it would silently drop
+    /// the item the window (and the client) currently holds.
     /// `cursor` is the server's current carried stack and is used when the plan
     /// asks for a resync; an `Applied` plan supplies its own cursor.
     pub fn apply(
@@ -368,10 +379,22 @@ impl MenuWindow {
                 next.state_id = state_id.saturating_add(1);
                 for change in changes {
                     let index = change.slot as usize;
-                    if index >= next.slots.len() {
+                    let Some(current) = next.slots.get(index) else {
                         return Err(MenuUpdateError::SlotOutOfBounds {
                             slot: change.slot,
                             size: next.slots.len(),
+                        });
+                    };
+                    // The plan says which item it expects to move. If the slot
+                    // holds something else the plan was computed against a
+                    // different view, and applying it would overwrite (lose) the
+                    // item the client currently sees. Refuse and re-resolve.
+                    let current_identity = current.identity();
+                    if current_identity != change.before {
+                        return Err(MenuUpdateError::SlotMismatch {
+                            slot: change.slot,
+                            current: identity_label(current_identity.as_ref()),
+                            planned: identity_label(change.before.as_ref()),
                         });
                     }
                     next.slots[index] = menu_slot(index, change.after.as_ref(), ids)?;
@@ -462,6 +485,16 @@ fn menu_slot(
                 item_id,
             ))
         }
+    }
+}
+
+/// Human-readable slot content for a mismatch error: the item id plus whether
+/// it carries NBT, or `<empty>`.
+fn identity_label(identity: Option<&ItemIdentity>) -> String {
+    match identity {
+        None => "<empty>".to_string(),
+        Some(identity) if identity.nbt.is_some() => format!("{} (with nbt)", identity.id),
+        Some(identity) => identity.id.clone(),
     }
 }
 

@@ -8,8 +8,9 @@ use horizon_automation::{NetworkItem, Spawner, TerminalEntry};
 use horizon_core::config::{GuiSpawnerSettings, RedstoneMode, SpawnerTierSettings};
 use horizon_customitems::ResourcePackOffer;
 use horizon_ui::{
-    ActionBar, BossBar, ChatLine, GameMode, MenuSlot, MenuWindow, PackPrompt, PackRepublish,
-    ScoreEntry, Scoreboard, ScoreboardPosition, SpawnerMenu, TabList, TerminalMenu, Title,
+    ActionBar, BossBar, BossBarColor, BossBarDivision, ChatLine, GameMode, MenuSlot, MenuWindow,
+    PackPrompt, PackRepublish, ScoreEntry, Scoreboard, ScoreboardPosition, SpawnerMenu, TabList,
+    TerminalMenu, Title,
 };
 use std::collections::BTreeMap;
 
@@ -198,4 +199,53 @@ fn every_view_model_has_a_non_empty_plain_fallback() {
         assert!(!plain.trim().is_empty(), "plain fallback must not be empty");
     }
     assert_eq!(GameMode::Creative.as_str(), "creative");
+}
+
+#[test]
+fn no_panel_reports_state_only_through_colour() {
+    // Colour and division are rendered as names, not as a colour swatch.
+    let mut bar = BossBar::new([7u8; 16], ChatLine::text("Dragon"), 0.25);
+    bar.color = BossBarColor::Red;
+    bar.division = BossBarDivision::Ten;
+    let plain = bar.to_plain();
+    assert!(plain.contains("red"), "{plain}");
+    assert!(plain.contains("10"), "{plain}");
+    assert!(plain.contains("25%"), "{plain}");
+
+    // Scoreboard position and values are names and numbers.
+    let board = Scoreboard::new(
+        "kills",
+        ChatLine::text("Kills"),
+        ScoreboardPosition::BelowName,
+    )
+    .with_entries(vec![ScoreEntry {
+        name: "Alice".to_string(),
+        value: 7,
+    }]);
+    assert!(board.to_plain().contains("below_name"));
+    assert!(board.to_plain().contains("Alice: 7"));
+
+    // Spawner state (active/idle) and redstone behaviour are words.
+    let settings = spawner_settings(RedstoneMode::Unpowered);
+    let spawner = SpawnerMenu::from_gui(&Spawner::new("iron").gui(&settings).expect("gui"));
+    let plain = spawner.to_plain();
+    assert!(plain.contains("active"), "{plain}");
+    assert!(plain.contains("0%"), "{plain}");
+    assert!(plain.contains("unpowered"), "{plain}");
+
+    // A damaged, renamed menu slot keeps damage, name and NBT hash in plain
+    // text instead of relying on the item's colour or tooltip.
+    let sword = stack(0, "minecraft:diamond_sword", 1)
+        .with_damage(7)
+        .with_custom_name(r#"{"text":"Ruby"}"#);
+    let window = MenuWindow::new(
+        1,
+        2,
+        ChatLine::text("Chest"),
+        vec![MenuSlot::from_stack(0, &sword, 5)],
+    );
+    let plain = window.to_plain();
+    assert!(plain.contains("damage=7"), "{plain}");
+    assert!(plain.contains("Ruby"), "{plain}");
+    assert!(plain.contains(&window.slots[0].nbt_hash), "{plain}");
 }

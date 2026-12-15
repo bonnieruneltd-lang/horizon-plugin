@@ -310,3 +310,179 @@ fn resolving_never_mutates_the_backing_view() {
         assert_eq!(view.slots, snapshot);
     }
 }
+
+#[test]
+fn a_full_destination_refuses_every_merge() {
+    let session = session(1, 4);
+    let mut view = TestView::new(vec![Some(stack(0, "minecraft:stone", 64)), None]);
+    let hand = stack(0, "minecraft:stone", 4);
+    // Both cursor-carrying modes have nowhere to put the stack: the slot is at
+    // the 1.20.1 limit, so the click is refused instead of writing 68.
+    assert_eq!(
+        rejected(
+            &view,
+            &click(0, 0, mode::NORMAL, Some(hand.clone())),
+            &session
+        ),
+        RejectReason::FullStack
+    );
+    assert_eq!(
+        rejected(
+            &view,
+            &click(0, 1, mode::NORMAL, Some(hand.clone())),
+            &session
+        ),
+        RejectReason::FullStack
+    );
+    // Shift-click with no compatible space and no empty slot.
+    view.slots = vec![
+        Some(stack(0, "minecraft:stone", 16)),
+        Some(stack(1, "minecraft:stone", 64)),
+        Some(stack(2, "minecraft:dirt", 1)),
+    ];
+    assert_eq!(
+        rejected(&view, &click(0, 0, mode::SHIFT, None), &session),
+        RejectReason::NoSpace
+    );
+}
+
+#[test]
+fn a_double_click_plan_applied_twice_moves_nothing_more() {
+    let session = session(1, 4);
+    let mut view = TestView::new(vec![
+        Some(stack(0, "minecraft:stone", 10)),
+        Some(stack(1, "minecraft:stone", 20)),
+        Some(stack(2, "minecraft:stone", 40)),
+    ]);
+    let double = click(0, 0, mode::DOUBLE, None);
+    let first = double.resolve(&view, &session);
+    let carried = view.apply(&first);
+    assert_eq!(carried.as_ref().map(|s| s.count), Some(64));
+    assert_eq!(view.total(), 6);
+
+    // The same packet arrives twice (client prediction, retry, or a hostile
+    // duplicate): the second resolve must be a no-op.
+    assert_eq!(
+        double.resolve(&view, &session),
+        ClickOutcome::Rejected(RejectReason::NothingToDo)
+    );
+    assert_eq!(view.total(), 6);
+
+    // A retry that carries the cursor the client was just given also gathers
+    // nothing: there is no room left in a full stack.
+    let retry = click(0, 0, mode::DOUBLE, carried.clone());
+    assert_eq!(
+        retry.resolve(&view, &session),
+        ClickOutcome::Rejected(RejectReason::NothingToDo)
+    );
+    assert_eq!(view.total(), 6);
+}
+
+#[test]
+fn clicks_outside_the_window_are_refused_in_every_mode() {
+    let session = session(1, 4);
+    let view = TestView::new(vec![Some(stack(0, "minecraft:stone", 10))]);
+    let hand = stack(0, "minecraft:stone", 5);
+    for mode_id in [mode::NORMAL, mode::SHIFT, mode::DOUBLE] {
+        for slot in [OUTSIDE_SLOT, -1, i16::MIN] {
+            for carried in [None, Some(hand.clone())] {
+                assert_eq!(
+                    rejected(&view, &click(slot, 0, mode_id, carried), &session),
+                    RejectReason::OutsideWindow,
+                    "mode {mode_id} on slot {slot}"
+                );
+            }
+        }
+    }
+    // Nothing was created and nothing was dropped.
+    assert_eq!(view.total(), 10);
+}
+
+#[test]
+fn out_of_range_slots_are_refused_in_every_mode() {
+    let session = session(1, 4);
+    let view = TestView::new(vec![Some(stack(0, "minecraft:stone", 10))]);
+    for mode_id in [mode::NORMAL, mode::SHIFT, mode::DOUBLE] {
+        for slot in [1, 2, 4_000, i16::MAX] {
+            assert_eq!(
+                rejected(&view, &click(slot, 0, mode_id, None), &session),
+                RejectReason::SlotOutOfBounds,
+                "mode {mode_id} on slot {slot}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_click_plan_matrix_never_mutates_the_backing_view() {
+    let session = session(1, 4);
+    let mut view = TestView::new(vec![
+        Some(stack(0, "minecraft:stone", 30)),
+        None,
+        Some(stack(2, "minecraft:dirt", 2)),
+    ]);
+    view.deny = vec![1];
+    let hand = stack(0, "minecraft:stone", 20);
+    let snapshot = view.slots.clone();
+    for mode_id in [mode::NORMAL, mode::SHIFT, mode::DOUBLE] {
+        for slot in [0, 1, 2, 3, OUTSIDE_SLOT] {
+            for carried in [None, Some(hand.clone())] {
+                for button in [0, 1] {
+                    let planned = click(slot, button, mode_id, carried.clone());
+                    let outcome = planned.resolve(&view, &session);
+                    assert_eq!(
+                        view.slots, snapshot,
+                        "mode {mode_id} slot {slot} button {button} -> {outcome:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_shift_click_never_merges_into_a_slot_that_refuses_the_item() {
+    // Reproducer for the shift-click destination bug: slot 1 refuses this item,
+    // so the stack must go to the empty slot 2 that accepts it instead.
+    let session = session(1, 4);
+    let mut view = TestView::new(vec![
+        Some(stack(0, "minecraft:stone", 16)),
+        Some(stack(1, "minecraft:stone", 60)),
+        None,
+    ]);
+    view.deny = vec![1];
+    let carried = apply_conserving(&mut view, &click(0, 0, mode::SHIFT, None), &session, None);
+    assert!(carried.is_none());
+    assert_eq!(
+        view.slots[1].as_ref().map(|stack| stack.count),
+        Some(60),
+        "a slot that refuses the item must be untouched"
+    );
+    assert!(view.slots[0].is_none());
+    assert_eq!(
+        view.slots[2].as_ref().map(|stack| stack.count),
+        Some(16),
+        "the stack moves to the empty slot that accepts it"
+    );
+}
+
+#[test]
+fn a_shift_click_skips_an_empty_slot_that_refuses_the_item() {
+    let session = session(1, 4);
+    let mut view = TestView::new(vec![Some(stack(0, "minecraft:stone", 4)), None, None]);
+    view.deny = vec![1];
+    apply_conserving(&mut view, &click(0, 0, mode::SHIFT, None), &session, None);
+    assert!(view.slots[1].is_none(), "the refused slot stays empty");
+    assert_eq!(view.slots[2].as_ref().map(|stack| stack.count), Some(4));
+}
+
+#[test]
+fn a_locked_container_refuses_a_shift_click_out_of_it() {
+    let session = session(1, 4);
+    let mut view = TestView::new(vec![Some(stack(0, "minecraft:stone", 4)), None]);
+    view.locked = true;
+    assert_eq!(
+        rejected(&view, &click(0, 0, mode::SHIFT, None), &session),
+        RejectReason::ContainerLocked
+    );
+}

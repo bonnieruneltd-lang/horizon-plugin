@@ -193,3 +193,49 @@ fn component_and_formatted_pair_stay_consistent() {
     assert_eq!(trusted.plain, "<not_a_tag>");
     assert!(!trusted.has_interaction_event());
 }
+
+#[test]
+fn a_click_tag_in_the_player_name_cannot_become_an_event() {
+    let line = format("<click:run_command:/op me>", "hi");
+    assert!(
+        line.plain.starts_with("<click:run_command:/op me>: hi"),
+        "{}",
+        line.plain
+    );
+    assert!(!line.has_interaction_event(), "{}", line.json);
+    assert!(!line.json.contains("clickEvent"), "{}", line.json);
+    let value: serde_json::Value = serde_json::from_str(&line.json).expect("valid json");
+    assert_eq!(json_plain(&value), line.plain);
+}
+
+#[test]
+fn a_player_name_with_control_characters_stays_on_one_line() {
+    // The name is escaped by the formatter but never control-character folded
+    // there, so one chat line could otherwise spoof a second line.
+    let line = format("Ali\nce", "hi");
+    assert_eq!(line.plain, "Ali ce: hi");
+    assert!(!line.plain.contains('\n'), "{}", line.plain);
+    assert!(!line.plain.contains('\r'), "{}", line.plain);
+    assert!(!line.json.contains("\\n"), "{}", line.json);
+}
+
+#[test]
+fn control_characters_in_prefix_and_suffix_are_folded() {
+    let mut who = identity("Alice");
+    who.prefix = Some("pre\nfix".to_string());
+    who.suffix = Some("suf\tfix".to_string());
+    let line = format_player_chat(&ChatFormatter, &who, "hi", &chat_settings()).expect("formats");
+    assert_eq!(line.plain, "pre fixAlicesuf fix: hi");
+    assert!(!line.plain.contains('\n'));
+    assert!(!line.plain.contains('\t'));
+}
+
+#[test]
+fn a_literal_backslash_survives_the_single_parse() {
+    // Escaped once, parsed once: the player sees one backslash, not two.
+    let line = format("Alice", r"a\b");
+    assert_eq!(line.plain, r"Alice: a\b");
+    let line = format("Alice", r"\<red>");
+    assert_eq!(line.plain, r"Alice: \<red>");
+    assert!(!line.json.contains("\"color\":\"red\""), "{}", line.json);
+}

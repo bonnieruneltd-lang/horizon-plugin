@@ -5,10 +5,10 @@
 //! named `<red>` renders the five literal characters instead of turning red,
 //! and `<click:run_command:/op me>` can never become a click event.
 //!
-//! Prefix and suffix text is escaped here too; they come only from
-//! [`horizon_ops::ChatIdentity`] (permissions), never from a second source.
-//! Newlines and other control characters are folded to a space so one chat line
-//! cannot spoof several lines.
+//! Name, message, prefix and suffix are each escaped exactly once before that
+//! single parse. Newlines and other control characters in **all four** are
+//! folded to a space, so no field can spoof a second chat line: the name is
+//! player text just as much as the message body.
 
 use crate::proto::PayloadWriter;
 use horizon_core::config::ChatFormattingSettings;
@@ -154,8 +154,9 @@ pub fn escape_markup(text: &str) -> String {
 ///
 /// The message is length-checked **after escaping**, the name and body are
 /// escaped by the formatter before its single parse, and the prefix/suffix are
-/// escaped here for the same parse. The result is rejected if player content
-/// somehow produced a click or hover event.
+/// escaped here for the same parse. Control characters in the name, the body,
+/// the prefix and the suffix are all folded to a space first. The result is
+/// rejected if player content somehow produced a click or hover event.
 pub fn format_player_chat(
     formatter: &ChatFormatter,
     identity: &ChatIdentity,
@@ -174,9 +175,11 @@ pub fn format_player_chat(
         });
     }
     // ChatFormatter escapes the name and the body itself; it inserts the
-    // prefix/suffix verbatim, so those are escaped before the parse.
+    // prefix/suffix verbatim, so those are escaped before the parse. None of
+    // the four are control-character folded there, so fold the name here: a
+    // newline in a name would otherwise split one line into two.
     let escaped_identity = ChatIdentity {
-        name: identity.name.clone(),
+        name: strip_control_characters(&identity.name),
         prefix: identity.prefix.as_deref().map(escape_markup),
         suffix: identity.suffix.as_deref().map(escape_markup),
     };
