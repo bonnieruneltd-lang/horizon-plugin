@@ -16,7 +16,25 @@ All specified phases and features are implemented and merged to `main`:
 | Datapacks | #10 | `horizon-datapack` | 23 tests; folder/deflated zip; functions/tags/macros; loot; advancements; worldgen; four pack shapes. |
 
 Current `main` gate: `cargo fmt --check`, `cargo clippy --workspace
---all-targets -- -D warnings`, and `cargo test --workspace` (286 tests).
+--all-targets -- -D warnings`, and `cargo test --workspace` (518 tests).
+
+## Server integration (in progress)
+
+The library phases above are complete and unchanged; the live server layer is
+being wired on top of them. Merged so far (review records in `docs/reviews/`):
+
+| Milestone | What works now | Evidence |
+| --- | --- | --- |
+| I0 | `horizon-server` binary: strict anchored config, tokio runtime, one region actor per `RegionId`, SIGTERM drain + forced second-signal exit, status ping with JSON and ping/pong echo | `docs/reviews/2026-12-15-i0-server-skeleton.md` |
+| I1 | Login for protocol 763 (no Login Acknowledged — that is 764), offline UUID, zlib compression bounded before allocation, keep-alive with timeout disconnect, fuzz corpus | `docs/reviews/2026-12-15-i1-login-play.md` |
+
+Not yet: world/chunk streaming (I2), inventory/containers/saves (I3), commands
+(I4), feature adapters (I5), server-side UI wiring (I6), ops/worldgen (I7),
+automation/voice (I8), datapack execution (I9), soak/rollout (I10). A vanilla
+client can status-ping and log in; it cannot join a world yet. **No feature flag
+is enabled** and the shipped defaults in `data/horizon_world_rules.toml` still
+hold every gameplay flag at `false`.
+
 
 ## Configuration defaults
 

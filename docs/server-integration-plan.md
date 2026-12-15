@@ -11,9 +11,13 @@ not pretend a library milestone is an end-to-end server.
 
 ## Baseline
 
-All roadmap engines are merged and green: 286 workspace tests, clippy/fmt
-clean, benchmarks committed. They operate on explicit worlds/traits and need
-live adapters for protocol, chunks, players, commands and packets.
+All roadmap engines are merged and green, and the server integration layer has
+started: I0 (skeleton, config, region set, graceful shutdown, status ping) and
+I1 (login/play state machine, compression, keep-alive, fuzz corpus) are merged,
+so `cargo test --workspace` passes 518 tests with clippy/fmt clean and the
+`horizon-server` binary serves a real 1.20.1 login. The engines still operate on
+explicit worlds/traits and need live adapters for chunks, players, commands and
+packets; § Milestone status records exactly what is proven and what is not.
 
 ## Target architecture
 
@@ -120,6 +124,30 @@ tested libraries; parity semantics are not rewritten.
   services (already on), storage, gameplay rules, teleport/jobs, automation,
   custom items, redstone, ops, datapacks-command, voice.
 - Acceptance: no S1/S2 bugs, tick budget benchmarks, restart matrix, runbook.
+
+## Milestone status
+
+Updated by the lead developer at each merge; evidence is the review record, not
+a prose claim. "Merged" means the gate and the listed acceptance evidence are
+on `main`; nothing here enables a feature flag.
+
+| Milestone | State | Evidence (review record) | Known gap |
+| --- | --- | --- | --- |
+| I0 skeleton, config, region set, shutdown, status ping | **merged** (`7f4f71d`) | `docs/reviews/2026-12-15-i0-server-skeleton.md`: ADR-0001 I0 proof list, independent spec client, invalid-config matrix, double SIGTERM | — |
+| I1 login/play, compression, keep-alive, fuzz | **merged** (`ccb4169`) | `docs/reviews/2026-12-15-i1-login-play.md`: real-socket login with offline UUID, 2 GiB compression bomb refused, timeout disconnect, 256-case seeded fuzz via the independent probe | play accepts keep-alive only; no world |
+| I2 world model + chunk codec | **in progress** | — | chunks, join, streaming |
+| I3 inventory/containers/saves | not started | — | needs I2 |
+| I4 commands/permissions | not started | — | needs I2 |
+| I5 feature adapters | not started | — | needs I2–I4 |
+| I6 UI surfaces | **partly merged**: payload crate, menus, pack, tab list, id table | `docs/reviews/2026-12-15-merge-ui-and-adr.md`, `...-play-id-table.md` | no server-side wiring yet (I3/I6) |
+| I7 ops/worldgen | not started | — | needs I2 |
+| I8 automation/voice wiring | not started | — | needs I5 |
+| I9 datapack execution | not started | — | needs I4 |
+| I10 soak/security/rollout | not started | — | no flag may flip before it |
+
+A vanilla 1.20.1 client cannot join a world yet: it can status-ping and log in,
+then the server has nothing to stream. That is the honest definition-of-done
+gap, and it is why no gameplay flag is enabled.
 
 ## Parallel tracks
 

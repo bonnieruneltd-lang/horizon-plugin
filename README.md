@@ -34,6 +34,9 @@ remaining server integration are in `AGENTS.md` and `agents/`.
 | `horizon-voice` | Standalone UDP voice service, Opus codec and jitter buffer. |
 | `horizon-redstone` | Deduped update queue, union-find wire networks and reference/fast engines. |
 | `horizon-datapack` | Folder/zip packs, functions/tags/macros, loot, advancements and worldgen. |
+| `horizon-server` | Protocol-763 server binary: config, region runtime, status ping, login/compression/keep-alive (I0–I1). |
+| `horizon-ui` | Presentation crate: view models plus protocol-763 payload encoders and the play-state id table (I6). |
+| `horizon-probe` | Test-only independent protocol-763 client and adversarial suite against the real binary. |
 | `horizon-bench` | Phase 0-6 + Feature A + datapack benchmark harness. |
 
 `data/horizon_world_rules.toml` is the shipped default config. Parsing is strict
@@ -61,6 +64,10 @@ remaining server integration are in `AGENTS.md` and `agents/`.
 ```bash
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
+
+# the server binary (status ping + login/keep-alive today; no world yet)
+cargo run -p horizon-server -- --config data/horizon_world_rules.toml
+
 cargo run --release -p horizon-bench
 cargo run --release -p horizon-bench -- storage
 cargo run --release -p horizon-bench -- gameplay

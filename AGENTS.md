@@ -73,8 +73,13 @@ relax the shared rules below.
 
 ## Current green gate
 
-`cargo test --workspace` passes 286 tests; clippy and fmt are clean. The agent
+`cargo test --workspace` passes 518 tests; clippy and fmt are clean. The agent
 playbooks must keep that green while wiring the server layer.
+
+Milestone state (see `docs/server-integration-plan.md` § Milestone status):
+I0 and I1 are merged and reviewed; I2a (world/chunk codec) is in progress. The
+`horizon-server` binary serves status ping, login, compression and keep-alive;
+it does not yet stream a world, so no feature flag may be enabled.
 
 ## Personality matrix
 
