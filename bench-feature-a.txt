@@ -1,6 +1,33 @@
-# BASELINE STATUS (2026-12-12): single run, grandfathered.
-# Not protocol-compliant: no run count, spread, min/max, machine or rustc version.
-# Re-baseline under agents/optimizer.md before citing as a median; do not quote a spread for these.
+# Horizon benchmark baseline — protocol: agents/optimizer.md + docs/benchmarks.md
+# workload   : redstone
+# runs       : 5 independent processes, serial, one session, one binary
+# generated  : 2026-12-15T19:37:48Z
+# cpu        : AMD EPYC 7B12
+# vcpus      : 4.0 (container cpu.max 400000/100000; /proc/cpuinfo lists 32)
+# ram        : 8.0 GiB (container memory.max); 125.8 GiB total (/proc/meminfo)
+# os         : Debian GNU/Linux 12 (bookworm), Linux 6.12.113+ x86_64
+# toolchain  : rustc 1.100.1 (20ddd0171 2026-11-25) | cargo 1.100.1 (3acc79c0c 2026-11-05) | release profile
+# shape      : metric line = median of the runs, in the shape the workload prints;
+#              `spread/N` line = min–max of that line's numeric tokens, in order,
+#              omitted when no token moved across the N runs.
+#              `*` marks a token whose unit changed between runs (not comparable).
+
+# loadavg    : 2.73 before the first run, 2.42 after the last (1-min, /proc/loadavg)
+
+Horizon feature A benchmarks
+clock           : fast        18000 steps/ 29.68ms, ref     48015000 steps/   2.88s, 2667.50x, 3 hotspots
+       spread/5: 18000–18000, 29.07–30.20, 48015000–48015000, 2.87–2.91, 2667.50–2667.50, 3–3
+instant wire    : fast        30000 steps/ 34.59ms, ref     48063000 steps/   2.98s, 1602.10x, 3 hotspots
+       spread/5: 30000–30000, 34.31–36.08, 48063000–48063000, 2.92–3.01, 1602.10–1602.10, 3–3
+1024 observers  : fast      1241400 steps/461.32ms, ref     12672600 steps/854.20ms,  10.21x, 3 hotspots
+       spread/5: 1024–1024, 1241400–1241400, 458.12–471.02, 12672600–12672600, 842.72–896.70, 10.21–10.21, 3–3
+
+# ---------------------------------------------------------------------------
+# HISTORICAL DIAGNOSTIC — single run collected 2026-12-12 on repo main 4a64b13.
+# Reproduced verbatim from git history for docs/audit-2026-12-12.md Class B.
+# It has no run count, no spread, no machine and no rustc version, so it is NOT
+# protocol-compliant: quote the median block above, never these numbers.
+# ---------------------------------------------------------------------------
 
 Horizon feature A benchmarks
 

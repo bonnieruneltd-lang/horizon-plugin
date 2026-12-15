@@ -1,6 +1,33 @@
-# BASELINE STATUS (2026-12-12): single run, grandfathered.
-# Not protocol-compliant: no run count, spread, min/max, machine or rustc version.
-# Re-baseline under agents/optimizer.md before citing as a median; do not quote a spread for these.
+# Horizon benchmark baseline — protocol: agents/optimizer.md + docs/benchmarks.md
+# workload   : voice
+# runs       : 5 independent processes, serial, one session, one binary
+# generated  : 2026-12-15T19:37:11Z
+# cpu        : AMD EPYC 7B12
+# vcpus      : 4.0 (container cpu.max 400000/100000; /proc/cpuinfo lists 32)
+# ram        : 8.0 GiB (container memory.max); 125.8 GiB total (/proc/meminfo)
+# os         : Debian GNU/Linux 12 (bookworm), Linux 6.12.113+ x86_64
+# toolchain  : rustc 1.100.1 (20ddd0171 2026-11-25) | cargo 1.100.1 (3acc79c0c 2026-11-05) | release profile
+# shape      : metric line = median of the runs, in the shape the workload prints;
+#              `spread/N` line = min–max of that line's numeric tokens, in order,
+#              omitted when no token moved across the N runs.
+#              `*` marks a token whose unit changed between runs (not comparable).
+
+# loadavg    : 2.88 before the first run, 2.73 after the last (1-min, /proc/loadavg)
+
+Horizon phase 6 benchmarks
+voice handshake:  1761.98 k handshakes/s
+       spread/5: 1715.72–1811.87
+voice routing  :   891.87 k frames/s, max 0.077 ms (16.9 M deliveries/s)
+       spread/5: 822.59–931.94, 0.056–0.094, 15.6–17.7
+opus           :    79.55 us/encode,    20.37 us/decode,  200.2x realtime (128 B)
+       spread/5: 78.97–80.48, 20.02–21.25, 197.0–202.0, 128–128
+
+# ---------------------------------------------------------------------------
+# HISTORICAL DIAGNOSTIC — single run collected 2026-12-12 on repo main 4a64b13.
+# Reproduced verbatim from git history for docs/audit-2026-12-12.md Class B.
+# It has no run count, no spread, no machine and no rustc version, so it is NOT
+# protocol-compliant: quote the median block above, never these numbers.
+# ---------------------------------------------------------------------------
 
 Horizon phase 6 benchmarks
 

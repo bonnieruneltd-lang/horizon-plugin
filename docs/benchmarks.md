@@ -1,59 +1,179 @@
 # Horizon benchmarks
 
-Status: 2026-12-12. Owner: optimizer (`agents/optimizer.md`). This page
-summarises the measurement protocol, the commands, and the honest status of the
-committed `bench-*.txt` baselines. It records no new measurement.
+Status: re-baselined 2026-12-15 under the protocol below. Owner: optimizer
+(`agents/optimizer.md`). The 2026-12-12 single-run numbers are kept verbatim in
+each `bench-*.txt` as a dated diagnostic, not as evidence.
 
-## Protocol
+## Protocol — only protocol-compliant numbers may be quoted
 
 A number is reportable only with all of these (full text in
 [`agents/optimizer.md`](../agents/optimizer.md)):
 
 1. **Workload name** — the `horizon-bench` selector and what it exercises.
-2. **Median of at least 5 runs**, plus spread and min/max. One run is an anecdote.
-3. **Toolchain** — `rustc --version`, `--release` profile, target triple.
-4. **Machine** — CPU model, physical cores, RAM, OS and kernel.
-5. **Before/after** on the same machine in the same session, interleaved when the
-   delta is small; different days are two numbers, not a comparison.
-6. **Scope honesty** — say what the number is *not*: a derived per-op cost is
-   labelled derived, a library micro-benchmark is never end-to-end tick latency,
-   and a counter pass is never a wall-clock win.
+2. **At least 5 runs**, serial, one binary, one session; **median plus the
+   min–max spread** per metric. One run is an anecdote; a spread that was never
+   measured may not be quoted.
+3. **Machine** — CPU model, the vCPU quota the process actually ran under, RAM,
+   OS and kernel, plus the 1-minute load average before and after the runs.
+4. **Toolchain** — `rustc --version`, `cargo --version`, `--release` profile,
+   target architecture.
+5. **Scope honesty** — say what the number is *not*: a derived per-op or
+   per-link cost is labelled derived, a library micro-benchmark is never
+   end-to-end tick latency, and a counter ratio is never a wall-clock win.
+6. **Before/after** on the same machine in the same session, interleaved when
+   the delta is small; different days are two numbers, not a comparison.
 
-## Commands
+A single run, a cherry-picked run, a derived product sold as a measurement, or
+"works on my machine" is not evidence. If a workload cannot be run, say so and
+name the gap — an unmeasured workload is a gap, never a zero.
+
+## Producing a baseline
 
 ```
-rustc --version && cargo --version
-cargo run --release -p horizon-bench                 # default: phase 0 workloads
-cargo run --release -p horizon-bench -- <selector>   # storage gameplay progression customitems
-                                                     # automation ops voice redstone datapacks
+export PATH=$HOME/.cargo/bin:$PATH
+cargo build --release -p horizon-bench
+
+# one median+spread block: N independent child processes, serial
+./target/release/horizon-bench --repeat 5                 # phase 0 (default run: every phase)
+./target/release/horizon-bench --repeat 5 storage         # gameplay progression customitems
+                                                          # automation ops voice redstone datapacks
+
+# fold run output that was captured separately (e.g. CI logs) the same way;
+# put the selector first so the header names the workload
+./target/release/horizon-bench storage --aggregate run-1.txt run-2.txt run-3.txt run-4.txt run-5.txt
 ```
 
-## Baseline status
+`--repeat N` writes the raw per-run stdout to
+`target/bench-runs/<selector>/run-N.txt` and prints the folded block.
+`--aggregate` re-folds saved runs without re-measuring. Neither option changes
+what a workload measures: the recorder and the folder live in
+`crates/horizon-bench/src/aggregate.rs` and only read the printed numbers.
 
-Every baseline below is a **single run** with no run count, spread, min/max,
-machine or rustc field. None is protocol-compliant; each file now carries a dated
-status header saying so. Do not quote a spread for these — none was measured, so
-any spread would be invented — and do not cite the ratios (2667.50x, 1602.10x,
-10.21x) as a median until a protocol run replaces them.
+The crash test is a separate command, not a `horizon-bench` selector:
 
-| File | Producing selector | Status | Owner |
+```
+cargo test --release -p horizon-persistence --test crash_safety
+```
+
+## Reading a `bench-*.txt`
+
+```
+# workload   : storage              <- selector, run count, machine, toolchain, load average
+storage before :    0.828 ms / 100-push tick,     8.28 us/push (NBT round-trip snapshot)
+       spread/5: 0.811–0.845, 100–100, 8.11–8.45   <- min–max, same token order
+```
+
+- The **metric line is the median of the runs**, in the shape the workload
+  always printed, so it diffs against the old single-run line.
+- The **`spread/N` line** is the min–max of that line's numeric tokens in order,
+  with the printed decimal places. It is omitted when no token moved across the
+  N runs (a `5–5` line would be noise).
+- A **`*`** marks a token whose unit changed between runs (e.g. a Duration that
+  printed `ms` in one run and `s` in another): that token is *not* comparable,
+  and the first run's value is shown.
+- `[present in 1/5 runs]` means the line appeared in only some runs — a gap, not
+  a median.
+- Anything below the `HISTORICAL DIAGNOSTIC` banner is the 2026-12-12 single-run
+  number, kept verbatim for the audit and git history. It has no run count, no
+  spread, no machine and no toolchain. Do not quote it.
+
+## Baseline status (2026-12-12) — superseded
+
+Snapshot of the state the audit examined: every `bench-*.txt` then held a
+**single run** with no run count, spread, machine or `rustc` field, prefixed by a
+dated `BASELINE STATUS` header. None was protocol-compliant, and no spread could
+have been quoted for them because none was measured. That state is preserved as
+the `HISTORICAL DIAGNOSTIC` block at the bottom of each file, including the
+2667.50x / 1602.10x / 10.21x Feature A ratios (counter ratios, never medians).
+
+Re-baselining that the audit asked for is done in the section below. The audit
+table remains a dated snapshot of commit `4a64b13`; it is not updated here.
+
+## Baseline status (2026-12-15)
+
+Every committed baseline was re-measured on 2026-12-15 in a single quiet
+session (start 19:31:59 UTC, last selector folded 19:37:51 UTC). The machine was
+verified quiet before the first run — 3% host CPU busy and no other runnable
+process — and concurrent builds were held for the window. Each file holds a
+median-of-5 block and the old single-run block below it.
+
+Reproducibility check: an earlier independent median-of-5 session (19:24–19:30
+UTC, same binary and machine) folded through the same code produced a **0.0%
+median delta and 4.4% p90 delta across 247 numeric tokens**; the largest
+deltas were tail tokens (`block entities … max`, `spawner`), which is what a
+spread is for. Two sessions that disagree on the median are two numbers; these
+agree.
+
+| File | Producing selector | Runs | Status |
 | --- | --- | --- | --- |
-| `bench-phase0.txt` | default full run | grandfathered single run — re-baseline pending | optimizer |
-| `bench-phase1.txt` | `gameplay` | grandfathered single run — re-baseline pending | optimizer |
-| `bench-phase2.txt` | `progression` | grandfathered single run — re-baseline pending | optimizer |
-| `bench-phase3.txt` | `customitems` | grandfathered single run — re-baseline pending | optimizer |
-| `bench-phase4.txt` | `automation` | grandfathered single run — re-baseline pending | optimizer |
-| `bench-phase5.txt` | `ops` | grandfathered single run — re-baseline pending | optimizer |
-| `bench-phase6.txt` | `voice` | grandfathered single run — re-baseline pending | optimizer |
-| `bench-feature-a.txt` | `redstone` | grandfathered single run — re-baseline pending | optimizer |
-| `bench-datapacks.txt` | `datapacks` | grandfathered single run — re-baseline pending | optimizer |
-| `bench-milestone1.txt` | `storage` | grandfathered single run — re-baseline pending | optimizer |
+| `bench-phase0.txt` | default run (every phase) | 5 | re-baselined 2026-12-15 |
+| `bench-milestone1.txt` | `storage` | 5 | re-baselined 2026-12-15 |
+| `bench-phase1.txt` | `gameplay` | 5 | re-baselined 2026-12-15 |
+| `bench-phase2.txt` | `progression` | 5 | re-baselined 2026-12-15 |
+| `bench-phase3.txt` | `customitems` | 5 | re-baselined 2026-12-15 |
+| `bench-phase4.txt` | `automation` | 5 | re-baselined 2026-12-15 |
+| `bench-phase5.txt` | `ops` | 5 | re-baselined 2026-12-15 |
+| `bench-phase6.txt` | `voice` | 5 | re-baselined 2026-12-15 |
+| `bench-feature-a.txt` | `redstone` | 5 | re-baselined 2026-12-15 |
+| `bench-datapacks.txt` | `datapacks` | 5 | re-baselined 2026-12-15 |
 
-Re-baselining needs five release runs per workload with machine and `rustc`
-recorded; it is the optimizer's next task, not done here. The audit's
-`grep -c 'rustc\|machine\|CPU\|spread' bench-*.txt` evidence returns 0 at
-`4a64b13`; those words now appear in the status header, which is a label, not a
-measurement. The audit table stays a dated snapshot of that commit.
+Machine and toolchain for all ten files: AMD EPYC 7B12, 4 vCPU container quota
+(`cpu.max 400000/100000`; `/proc/cpuinfo` lists 32), 8 GiB container memory,
+Debian GNU/Linux 12 (bookworm), Linux 6.12.113+ x86_64, `rustc 1.100.1
+(20ddd0171 2026-11-25)`, `cargo 1.100.1 (3acc79c0c 2026-11-05)`, `--release`.
+
+Note on the `# loadavg` header field: `/proc/loadavg` counts this workload's own
+processes blocked in `fsync` as runnable, so on `phase0` (20 × 39.5 MiB saves
+plus 100 × 1 MiB atomic writes) it reads ~2–3 on an otherwise idle box. It is a
+contention hint, not a load claim; the quiet-window check is the CPU-busy
+measurement above.
+
+## Headline numbers (2026-12-15, n = 5)
+
+Read from the committed files, one metric per workload. The full metric set with
+its spread, and every metric's min–max, lives in the file itself.
+
+| File | Workload metric | Median (n=5) | Spread (min–max) |
+| --- | --- | --- | --- |
+| `bench-milestone1.txt` | `storage speedup` | 3.43 x | 3.36–3.95 |
+| `bench-phase0.txt` | `save (10k BE)` | 872.40 ms/write | 851.03–904.17 |
+| `bench-phase1.txt` | `vein miner` | 6.27 us/vein | 6.12–6.65 |
+| `bench-phase1.txt` | `vein baseline` | 66.83 us/vein | 66.44–68.69 |
+| `bench-phase2.txt` | `teleports` (same region) | 3.28 M request+complete/s | 3.23–3.34 |
+| `bench-phase3.txt` | `activation` | 2.03 M abilities/s | 1.97–2.05 |
+| `bench-phase4.txt` | `network insert` | 0.032 ms/insert | 0.032–0.039 |
+| `bench-phase5.txt` | `obfuscation` (cave) | 167.66 us/section | 164.92–175.05 |
+| `bench-phase6.txt` | `voice routing` | 891.87 k frames/s | 822.59–931.94 |
+| `bench-feature-a.txt` | `clock` step ratio | 2667.50 x | 2667.50–2667.50 |
+| `bench-datapacks.txt` | `pack load` | 57.96 ms | 56.33–75.75 |
+
+The Feature A ratio is identical in every run because it is a counter ratio
+(`48015000 / 18000`), not a wall clock: its spread is a property of the counter,
+which is why the wall-clock durations next to it carry their own spread.
+`pack load`'s 56.33–75.75 ms spread is a cold-cache outlier in one run; it is
+shown rather than hidden, and the median is the number to quote.
+
+## What the numbers are not
+
+- **`network link`** (`bench-phase4`) is a derived per-link cost: 1,000
+  `link_chest` calls divided by 1,000. It is not an end-to-end insertion route.
+  The measured route is `network insert`, and the test-backed claim is the
+  assertion in `horizon-automation`'s `network_perf.rs`, not the derived product.
+- **Feature A ratios** (`bench-feature-a`) are step-counter ratios
+  (`reference_steps / fast_steps`), deterministic across runs. The wall-clock
+  durations next to them carry a spread; the ratio does not, because it is not a
+  wall-clock measurement.
+- **`voice routing`** is per-datagram routing for 20 speakers fanning out to 19
+  peers. Opus encode/decode and the network are outside that timer; the `opus`
+  line measures the codec in isolation on loopback PCM.
+- **`opus`** needs `libopus.so.0`; where it is missing the harness prints
+  `libopus unavailable on this host`. It was present here, so the numbers exist
+  — on a host without it they would not, and no number may be invented to fill
+  the line.
+- Every number here is library-level. There is **no end-to-end server tick
+  benchmark yet**: `horizon-bench` has no `server` selector, so tick latency,
+  region-actor scheduling and status-ping RTT are unmeasured. That is a named
+  gap, not a zero.
 
 ## References
 

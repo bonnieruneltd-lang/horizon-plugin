@@ -1,6 +1,135 @@
-# BASELINE STATUS (2026-12-12): single run, grandfathered.
-# Not protocol-compliant: no run count, spread, min/max, machine or rustc version.
-# Re-baseline under agents/optimizer.md before citing as a median; do not quote a spread for these.
+# Horizon benchmark baseline — protocol: agents/optimizer.md + docs/benchmarks.md
+# workload   : phase0 (default run: every phase)
+# runs       : 5 independent processes, serial, one session, one binary
+# generated  : 2026-12-15T19:36:06Z
+# cpu        : AMD EPYC 7B12
+# vcpus      : 4.0 (container cpu.max 400000/100000; /proc/cpuinfo lists 32)
+# ram        : 8.0 GiB (container memory.max); 125.8 GiB total (/proc/meminfo)
+# os         : Debian GNU/Linux 12 (bookworm), Linux 6.12.113+ x86_64
+# toolchain  : rustc 1.100.1 (20ddd0171 2026-11-25) | cargo 1.100.1 (3acc79c0c 2026-11-05) | release profile
+# shape      : metric line = median of the runs, in the shape the workload prints;
+#              `spread/N` line = min–max of that line's numeric tokens, in order,
+#              omitted when no token moved across the N runs.
+#              `*` marks a token whose unit changed between runs (not comparable).
+
+# loadavg    : 1.68 before the first run, 2.12 after the last (1-min, /proc/loadavg)
+
+Horizon phase 0 benchmarks
+nbt            : encode    12.45 us/op  decode    26.95 us/op  (4140 bytes/storage)
+       spread/5: 12.28–12.59, 25.97–27.34, 4140–4140
+block entities : 10k load   403.60 ms total, median     33.6 us, p99     63.8 us, max    257.6 us (270000 items)
+       spread/5: 10–10, 400.33–412.54, 33.5–33.8, 99–99, 58.8–67.3, 228.8–292.4, 270000–270000
+region snapshot: encode  1126.38 ms  decode  1357.61 ms  size     39.5 MiB
+       spread/5: 1107.90–1199.07, 1345.47–1398.61, 39.5–39.5
+permissions    :     1.63 M ops/s (200000 allowed of 200000)
+       spread/5: 1.40–1.69, 200000–200000, 200000–200000
+economy (mem)  :     1.30 M tx/s  (final supply 1000000000)
+       spread/5: 1.25–1.34, 1000000000–1000000000
+economy (wal)  :     0.51 k tx/s fsync each
+       spread/5: 0.46–0.54
+scheduler      :     5.98 M tasks/s  (80000 tasks over 8 regions, 80000 executed)
+       spread/5: 5.12–6.39, 80000–80000, 8–8, 80000–80000
+save (10k BE)  :   872.40 ms/write,     45.2 MiB/s,     39.5 MiB/file
+       spread/5: 10–10, 851.03–904.17, 43.6–46.4, 39.5–39.5
+atomic write   :     6.46 ms/MiB,    154.7 MiB/s (temp+fsync+rename)
+       spread/5: 6.20–7.78, 128.6–161.2
+minimessage    :   321.18 k parse/s  (13 plain chars)
+       spread/5: 313.12–329.93, 13–13
+storage before :    0.777 ms / 100-push tick,     7.77 us/push (NBT round-trip snapshot)
+       spread/5: 0.775–0.801, 100–100, 7.75–8.01
+storage after  :    0.227 ms / 100-push tick,     2.27 us/push (Arc snapshot pipeline)
+       spread/5: 0.225–0.232, 100–100, 2.25–2.32
+storage speedup:     3.45x (71.0% less time)
+       spread/5: 3.34–3.50, 70.1–71.4
+leaf decay     :     10.28 us/plan (9^3 canopy, delay 1 tick)
+       spread/5: 9.94–10.41, 9–9, 3–3, 1–1
+vein miner     :     6.32 us/vein (BFS, 32 of 64 blocks)
+       spread/5: 6.31–6.47, 32–32, 64–64
+vein baseline  :    65.70 us/vein (naive 64^3 region scan)
+       spread/5: 65.50–67.01, 64–64, 3–3
+tree felling   :     2.43 us/tree (16 logs, replant)
+       spread/5: 2.39–2.56, 16–16
+player heads   :     1.46 M rolls/s (1000000 heads)
+       spread/5: 1.43–1.47, 1000000–1000000
+road speed     :    93.90 M lookups/s (checksum 135000000)
+       spread/5: 89.43–97.72, 135000000–135000000
+item stacking  :     0.15 M spawns/s (1563 drops after 100000 spawns)
+       spread/5: 0.13–0.16, 1563–1563, 100000–100000
+homes          :    15.23 M set+get/s
+       spread/5: 14.90–15.36
+teleports      :     4.11 M request+complete/s (same region)
+       spread/5: 4.02–4.18
+teleports      :     3.62 M request+complete/s (cross region)
+       spread/5: 3.32–3.71
+warps          :     9.88 M permission-checked requests/s
+       spread/5: 9.77–10.26
+tpa            :     2.90 M request+accept/s
+       spread/5: 2.73–2.96
+jobs           :     0.52 M fresh awards/s (xp+money+ledger)
+       spread/5: 0.46–0.53
+jobs           :    12.76 M idempotent retries/s
+       spread/5: 12.58–13.26
+store (json)   :     0.16 ms/encode,    570.2 MiB/s (94.6 KiB)
+       spread/5: 0.16–0.18, 504.3–586.4, 94.6–94.6
+store (atomic) :     5.22 ms/write (temp+fsync+rename)
+       spread/5: 5.01–5.54
+activation     :     2.12 M abilities/s (1000000 invocations)
+       spread/5: 2.07–2.14, 1000000–1000000
+identify       :    34.98 M items/s
+       spread/5: 34.38–37.31
+item nbt       :     3.42 us/encode+decode (563 bytes)
+       spread/5: 3.33–3.52, 563–563
+pack build     :     2.06 ms/build,    117.1 KiB, sha1 3a2a908f0341
+       spread/5: 2.03–2.13, 117.1–117.1
+sha-1          :   277.04 MiB/s
+       spread/5: 1–1, 261.14–283.63
+network link   :     0.26 us/chest (1,000 chests)
+       spread/5: 0.23–0.28, 1–1
+network insert :    0.033 ms/insert,    30.49 k inserts/s (1,000 chests)
+       spread/5: 0.032–0.040, 25.30–30.81, 1–1
+terminal       :     0.34 ms for 100000 items
+       spread/5: 0.33–0.38, 100000–100000
+spawner        :    67.12 M cycles/s
+       spread/5: 60.26–69.31
+auto-mine      :     3.02 us/cycle, 512 blocks mined
+       spread/5: 2.97–3.12, 512–512
+obfuscation    :   168.65 us/section (cave, 161 hidden, 8 KiB packet)
+       spread/5: 166.56–180.79, 161–161, 8–8
+obfuscation    :   160.73 us/section (light)
+       spread/5: 158.71–167.81
+combat tag     :    16.62 M tags/s
+       spread/5: 15.66–16.81
+chat format    :   479.78 k messages/s
+       spread/5: 448.74–494.43
+pregenerator   : 11487.65 M chunks/s (1000000 chunks, budget 1000)
+       spread/5: 11475.79–11491.61, 1000000–1000000, 1000–1000
+voice handshake:  2184.09 k handshakes/s
+       spread/5: 2133.33–2193.36
+voice routing  :   989.68 k frames/s, max 0.074 ms (18.8 M deliveries/s)
+       spread/5: 890.94–1011.17, 0.059–0.151, 16.9–19.2
+opus           :    78.95 us/encode,    20.43 us/decode,  201.1x realtime (128 B)
+       spread/5: 78.37–90.66, 20.27–21.04, 180.1–201.6, 128–128
+clock           : fast        18000 steps/ 29.03ms, ref     48015000 steps/   2.88s, 2667.50x, 3 hotspots
+       spread/5: 18000–18000, 28.04–31.46, 48015000–48015000, 2.84–2.93, 2667.50–2667.50, 3–3
+instant wire    : fast        30000 steps/ 33.88ms, ref     48063000 steps/   2.94s, 1602.10x, 3 hotspots
+       spread/5: 30000–30000, 33.10–35.45, 48063000–48063000, 2.92–2.97, 1602.10–1602.10, 3–3
+1024 observers  : fast      1241400 steps/462.10ms, ref     12672600 steps/862.40ms,  10.21x, 3 hotspots
+       spread/5: 1024–1024, 1241400–1241400, 460.78–469.46, 12672600–12672600, 843.52–880.24, 10.21–10.21, 3–3
+pack load      :    56.05 ms (1001 functions, 1000 loot tables, 200 advancements, 100 density, 100 noise)
+       spread/5: 54.74–61.81, 1001–1001, 1000–1000, 200–200, 100–100, 100–100
+functions      :     2.88 M commands/s (1000000 commands)
+       spread/5: 2.86–3.05, 1000000–1000000
+loot rolls     :    19.25 M rolls/s
+       spread/5: 18.91–19.45
+advancements   :     8.37 M triggers/s
+       spread/5: 8.01–8.84
+
+# ---------------------------------------------------------------------------
+# HISTORICAL DIAGNOSTIC — single run collected 2026-12-12 on repo main 4a64b13.
+# Reproduced verbatim from git history for docs/audit-2026-12-12.md Class B.
+# It has no run count, no spread, no machine and no rustc version, so it is NOT
+# protocol-compliant: quote the median block above, never these numbers.
+# ---------------------------------------------------------------------------
 
 Horizon phase 0 benchmarks
 

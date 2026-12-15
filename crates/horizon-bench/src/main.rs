@@ -3,6 +3,13 @@
 //! These numbers are pasted into the PR description. They are intentionally
 //! simple wall-clock measurements; the acceptance tests use deterministic
 //! counters instead.
+//!
+//! A single printed run is an anecdote. `--repeat N` runs the selected workload
+//! in `N` independent child processes and prints the median plus a per-token
+//! min–max `spread` line (see [`aggregate`]); `--aggregate <file…>` folds saved
+//! run output the same way. Neither option changes what a workload measures.
+
+mod aggregate;
 
 use horizon_automation::{
     AutoMine, AutoMineDefinition, ChestRole, NetworkItem, RoutingMode, Spawner, StorageNetwork,
@@ -59,69 +66,355 @@ fn sample_chest(index: i32) -> BlockEntity {
 }
 
 fn main() {
-    if std::env::args().any(|argument| argument == "storage") {
-        println!("Horizon milestone 1 benchmarks\n");
-        bench_pushable_storage();
-        return;
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let mut selector: Option<String> = None;
+    let mut repeat: Option<usize> = None;
+    let mut aggregate_files: Vec<String> = Vec::new();
+    let mut index = 0;
+    while index < arguments.len() {
+        match arguments[index].as_str() {
+            "--repeat" => {
+                let value = arguments.get(index + 1).map(String::as_str).unwrap_or("");
+                match value.parse::<usize>() {
+                    Ok(runs) if runs > 0 => repeat = Some(runs),
+                    _ => {
+                        eprintln!("--repeat needs a run count, e.g. `--repeat 5`");
+                        std::process::exit(2);
+                    }
+                }
+                index += 2;
+                continue;
+            }
+            "--aggregate" => {
+                aggregate_files.extend(arguments[index + 1..].iter().cloned());
+                break;
+            }
+            argument if SELECTORS.contains(&argument) => selector = Some(argument.to_string()),
+            _ => {}
+        }
+        index += 1;
     }
-    if std::env::args().any(|argument| argument == "gameplay") {
-        println!("Horizon phase 1 benchmarks\n");
-        bench_gameplay();
-        return;
-    }
-    if std::env::args().any(|argument| argument == "progression") {
-        println!("Horizon phase 2 benchmarks\n");
-        bench_progression();
-        return;
-    }
-    if std::env::args().any(|argument| argument == "customitems") {
-        println!("Horizon phase 3 benchmarks\n");
-        bench_customitems();
-        return;
-    }
-    if std::env::args().any(|argument| argument == "automation") {
-        println!("Horizon phase 4 benchmarks\n");
-        bench_automation();
-        return;
-    }
-    if std::env::args().any(|argument| argument == "ops") {
-        println!("Horizon phase 5 benchmarks\n");
-        bench_ops();
-        return;
-    }
-    if std::env::args().any(|argument| argument == "voice") {
-        println!("Horizon phase 6 benchmarks\n");
-        bench_voice();
-        return;
-    }
-    if std::env::args().any(|argument| argument == "redstone") {
-        println!("Horizon feature A benchmarks\n");
-        bench_redstone();
-        return;
-    }
-    if std::env::args().any(|argument| argument == "datapacks") {
-        println!("Horizon datapack benchmarks\n");
-        bench_datapacks();
-        return;
-    }
-    println!("Horizon phase 0 benchmarks\n");
 
-    bench_nbt();
-    bench_block_entities();
-    bench_permissions();
-    bench_economy();
-    bench_scheduler();
-    bench_persistence();
-    bench_text();
-    bench_pushable_storage();
-    bench_gameplay();
-    bench_progression();
-    bench_customitems();
-    bench_automation();
-    bench_ops();
-    bench_voice();
-    bench_redstone();
-    bench_datapacks();
+    if !aggregate_files.is_empty() {
+        let runs: Vec<String> = aggregate_files
+            .iter()
+            .map(|path| match std::fs::read_to_string(path) {
+                Ok(text) => text,
+                Err(error) => {
+                    eprintln!("cannot read {path}: {error}");
+                    std::process::exit(1);
+                }
+            })
+            .collect();
+        print_header(selector.as_deref(), runs.len(), &aggregate_files);
+        print!("{}", aggregate::aggregate(&runs));
+        return;
+    }
+    if let Some(runs) = repeat {
+        repeat_runs(selector.as_deref(), runs);
+        return;
+    }
+    run_workloads(selector.as_deref());
+}
+
+/// Every selector the harness accepts. No selector means the full default run.
+const SELECTORS: [&str; 9] = [
+    "storage",
+    "gameplay",
+    "progression",
+    "customitems",
+    "automation",
+    "ops",
+    "voice",
+    "redstone",
+    "datapacks",
+];
+
+/// Run one pass of a selector exactly as before; the numbers are unchanged.
+fn run_workloads(selector: Option<&str>) {
+    match selector {
+        Some("storage") => {
+            println!("Horizon milestone 1 benchmarks\n");
+            bench_pushable_storage();
+        }
+        Some("gameplay") => {
+            println!("Horizon phase 1 benchmarks\n");
+            bench_gameplay();
+        }
+        Some("progression") => {
+            println!("Horizon phase 2 benchmarks\n");
+            bench_progression();
+        }
+        Some("customitems") => {
+            println!("Horizon phase 3 benchmarks\n");
+            bench_customitems();
+        }
+        Some("automation") => {
+            println!("Horizon phase 4 benchmarks\n");
+            bench_automation();
+        }
+        Some("ops") => {
+            println!("Horizon phase 5 benchmarks\n");
+            bench_ops();
+        }
+        Some("voice") => {
+            println!("Horizon phase 6 benchmarks\n");
+            bench_voice();
+        }
+        Some("redstone") => {
+            println!("Horizon feature A benchmarks\n");
+            bench_redstone();
+        }
+        Some("datapacks") => {
+            println!("Horizon datapack benchmarks\n");
+            bench_datapacks();
+        }
+        _ => {
+            println!("Horizon phase 0 benchmarks\n");
+            bench_nbt();
+            bench_block_entities();
+            bench_permissions();
+            bench_economy();
+            bench_scheduler();
+            bench_persistence();
+            bench_text();
+            bench_pushable_storage();
+            bench_gameplay();
+            bench_progression();
+            bench_customitems();
+            bench_automation();
+            bench_ops();
+            bench_voice();
+            bench_redstone();
+            bench_datapacks();
+        }
+    }
+}
+
+/// Protocol run: `runs` independent child processes, serially, then fold.
+fn repeat_runs(selector: Option<&str>, runs: usize) {
+    let executable = std::env::current_exe().expect("current executable path");
+    let label = selector.unwrap_or("phase0");
+    let directory = std::path::Path::new("target")
+        .join("bench-runs")
+        .join(label);
+    let mut captured = Vec::with_capacity(runs);
+    let load_before = load_average();
+    for run in 0..runs {
+        let mut command = std::process::Command::new(&executable);
+        if let Some(selector) = selector {
+            command.arg(selector);
+        }
+        command.stderr(std::process::Stdio::inherit());
+        let output = command.output().expect("spawn benchmark child");
+        if !output.status.success() {
+            eprintln!("run {}/{} failed: {}", run + 1, runs, output.status);
+            std::process::exit(1);
+        }
+        let text = String::from_utf8_lossy(&output.stdout).to_string();
+        if std::fs::create_dir_all(&directory).is_ok() {
+            let path = directory.join(format!("run-{}.txt", run + 1));
+            if let Err(error) = std::fs::write(&path, &text) {
+                eprintln!("could not save {}: {error}", path.display());
+            }
+        }
+        eprintln!("run {}/{} complete", run + 1, runs);
+        captured.push(text);
+    }
+    print_header(selector, runs, &[]);
+    println!(
+        "# loadavg    : {load_before} before the first run, {} after the last (1-min, /proc/loadavg)",
+        load_average()
+    );
+    println!();
+    print!("{}", aggregate::aggregate(&captured));
+}
+
+/// One-minute load average, or `unknown` where `/proc/loadavg` is absent.
+fn load_average() -> String {
+    std::fs::read_to_string("/proc/loadavg")
+        .ok()
+        .and_then(|text| {
+            text.split_whitespace()
+                .next()
+                .map(|value| value.to_string())
+        })
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+/// One header block, so a number is never quoted without its machine.
+fn print_header(selector: Option<&str>, runs: usize, sources: &[String]) {
+    let workload = selector.unwrap_or("phase0 (default run: every phase)");
+    println!("# Horizon benchmark baseline — protocol: agents/optimizer.md + docs/benchmarks.md");
+    println!("# workload   : {workload}");
+    if sources.is_empty() {
+        println!("# runs       : {runs} independent processes, serial, one session, one binary");
+    } else {
+        println!("# runs       : {runs} saved run files, folded by `--aggregate`");
+        let names: Vec<&str> = sources
+            .iter()
+            .map(|path| {
+                std::path::Path::new(path)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or(path)
+            })
+            .collect();
+        println!("# sources    : {}", names.join(" "));
+    }
+    println!("# generated  : {}", utc_timestamp());
+    println!("# cpu        : {}", cpu_model());
+    println!("# vcpus      : {}", cpu_quota());
+    println!("# ram        : {}", memory_limits());
+    println!(
+        "# os         : {}, Linux {} {}",
+        os_name(),
+        kernel_release(),
+        std::env::consts::ARCH
+    );
+    println!(
+        "# toolchain  : {} | {} | release profile",
+        tool_version("rustc"),
+        tool_version("cargo")
+    );
+    println!("# shape      : metric line = median of the runs, in the shape the workload prints;");
+    println!("#              `spread/N` line = min–max of that line's numeric tokens, in order,");
+    println!("#              omitted when no token moved across the N runs.");
+    println!("#              `*` marks a token whose unit changed between runs (not comparable).");
+    println!();
+}
+
+fn first_line_matching(path: &str, predicate: impl Fn(&str) -> bool) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    text.lines()
+        .find(|line| predicate(line))
+        .map(str::to_string)
+}
+
+fn cpu_model() -> String {
+    first_line_matching("/proc/cpuinfo", |line| line.starts_with("model name"))
+        .and_then(|line| {
+            line.split_once(':')
+                .map(|(_, value)| value.trim().to_string())
+        })
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+fn processor_count() -> usize {
+    std::fs::read_to_string("/proc/cpuinfo")
+        .map(|text| {
+            text.lines()
+                .filter(|line| line.starts_with("processor"))
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+fn cpu_quota() -> String {
+    let visible = processor_count();
+    match std::fs::read_to_string("/sys/fs/cgroup/cpu.max") {
+        Ok(text) => {
+            let mut fields = text.split_whitespace();
+            let quota = fields.next().unwrap_or("max").to_string();
+            let period = fields.next().unwrap_or("100000").to_string();
+            match (quota.parse::<f64>(), period.parse::<f64>()) {
+                (Ok(quota), Ok(period)) if period > 0.0 => format!(
+                    "{:.1} (container cpu.max {quota}/{period}; /proc/cpuinfo lists {visible})",
+                    quota / period
+                ),
+                _ => format!("{quota}/{period} (container cpu.max; /proc/cpuinfo lists {visible})"),
+            }
+        }
+        Err(_) => format!("{visible} (/proc/cpuinfo)"),
+    }
+}
+
+fn gib(bytes: f64) -> String {
+    format!("{:.1} GiB", bytes / (1024.0 * 1024.0 * 1024.0))
+}
+
+fn memory_limits() -> String {
+    let limit = std::fs::read_to_string("/sys/fs/cgroup/memory.max")
+        .ok()
+        .and_then(|text| text.trim().parse::<f64>().ok())
+        .map(|bytes| format!("{} (container memory.max)", gib(bytes)));
+    let total = first_line_matching("/proc/meminfo", |line| line.starts_with("MemTotal"))
+        .and_then(|line| {
+            line.split_whitespace()
+                .nth(1)
+                .and_then(|value| value.parse::<f64>().ok())
+        })
+        .map(|kilobytes| format!("{} total (/proc/meminfo)", gib(kilobytes * 1024.0)));
+    match (limit, total) {
+        (Some(limit), Some(total)) => format!("{limit}; {total}"),
+        (Some(limit), None) => limit,
+        (None, Some(total)) => total,
+        (None, None) => "unknown".to_string(),
+    }
+}
+
+fn os_name() -> String {
+    first_line_matching("/etc/os-release", |line| line.starts_with("PRETTY_NAME="))
+        .map(|line| {
+            line.trim_start_matches("PRETTY_NAME=")
+                .trim_matches('"')
+                .to_string()
+        })
+        .unwrap_or_else(|| "unknown OS".to_string())
+}
+
+fn kernel_release() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/osrelease")
+        .map(|text| text.trim().to_string())
+        .unwrap_or_else(|_| "unknown".to_string())
+}
+
+fn tool_version(command: &str) -> String {
+    std::process::Command::new(command)
+        .arg("--version")
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        .unwrap_or_else(|| format!("{command} --version unavailable"))
+}
+
+fn utc_timestamp() -> String {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
+    let (year, month, day) = civil_from_days((seconds / 86_400) as i64);
+    let remainder = seconds % 86_400;
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        remainder / 3_600,
+        (remainder % 3_600) / 60,
+        remainder % 60
+    )
+}
+
+/// Howard Hinnant's days-to-civil date conversion (public-domain algorithm).
+fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
+    let z = days_since_epoch + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let day_of_era = z - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_prime = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
+    let month = if month_prime < 10 {
+        month_prime + 3
+    } else {
+        month_prime - 9
+    };
+    (
+        if month <= 2 { year + 1 } else { year },
+        month as u32,
+        day as u32,
+    )
 }
 
 fn bench_nbt() {
@@ -1653,4 +1946,16 @@ fn bench_datapacks() {
         "advancements   : {:>8.2} M triggers/s",
         f64::from(triggers) / start.elapsed().as_secs_f64() / 1e6
     );
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::civil_from_days;
+
+    #[test]
+    fn civil_dates_round_the_epoch_correctly() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(59), (1970, 3, 1));
+        assert_eq!(civil_from_days(11_016), (2000, 2, 29));
+    }
 }

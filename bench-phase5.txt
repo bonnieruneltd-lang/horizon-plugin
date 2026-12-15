@@ -1,6 +1,37 @@
-# BASELINE STATUS (2026-12-12): single run, grandfathered.
-# Not protocol-compliant: no run count, spread, min/max, machine or rustc version.
-# Re-baseline under agents/optimizer.md before citing as a median; do not quote a spread for these.
+# Horizon benchmark baseline — protocol: agents/optimizer.md + docs/benchmarks.md
+# workload   : ops
+# runs       : 5 independent processes, serial, one session, one binary
+# generated  : 2026-12-15T19:37:05Z
+# cpu        : AMD EPYC 7B12
+# vcpus      : 4.0 (container cpu.max 400000/100000; /proc/cpuinfo lists 32)
+# ram        : 8.0 GiB (container memory.max); 125.8 GiB total (/proc/meminfo)
+# os         : Debian GNU/Linux 12 (bookworm), Linux 6.12.113+ x86_64
+# toolchain  : rustc 1.100.1 (20ddd0171 2026-11-25) | cargo 1.100.1 (3acc79c0c 2026-11-05) | release profile
+# shape      : metric line = median of the runs, in the shape the workload prints;
+#              `spread/N` line = min–max of that line's numeric tokens, in order,
+#              omitted when no token moved across the N runs.
+#              `*` marks a token whose unit changed between runs (not comparable).
+
+# loadavg    : 2.26 before the first run, 2.88 after the last (1-min, /proc/loadavg)
+
+Horizon phase 5 benchmarks
+obfuscation    :   167.66 us/section (cave, 161 hidden, 8 KiB packet)
+       spread/5: 164.92–175.05, 161–161, 8–8
+obfuscation    :   160.42 us/section (light)
+       spread/5: 157.06–177.18
+combat tag     :    16.55 M tags/s
+       spread/5: 15.56–17.02
+chat format    :   465.16 k messages/s
+       spread/5: 445.89–491.48
+pregenerator   : 11481.06 M chunks/s (1000000 chunks, budget 1000)
+       spread/5: 11444.27–11491.61, 1000000–1000000, 1000–1000
+
+# ---------------------------------------------------------------------------
+# HISTORICAL DIAGNOSTIC — single run collected 2026-12-12 on repo main 4a64b13.
+# Reproduced verbatim from git history for docs/audit-2026-12-12.md Class B.
+# It has no run count, no spread, no machine and no rustc version, so it is NOT
+# protocol-compliant: quote the median block above, never these numbers.
+# ---------------------------------------------------------------------------
 
 Horizon phase 5 benchmarks
 

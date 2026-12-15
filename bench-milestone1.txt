@@ -1,6 +1,43 @@
-# BASELINE STATUS (2026-12-12): single run, grandfathered.
-# Not protocol-compliant: no run count, spread, min/max, machine or rustc version.
-# Re-baseline under agents/optimizer.md before citing as a median; do not quote a spread for these.
+# Horizon benchmark baseline — protocol: agents/optimizer.md + docs/benchmarks.md
+# workload   : storage
+# runs       : 5 independent processes, serial, one session, one binary
+# generated  : 2026-12-15T19:36:07Z
+# cpu        : AMD EPYC 7B12
+# vcpus      : 4.0 (container cpu.max 400000/100000; /proc/cpuinfo lists 32)
+# ram        : 8.0 GiB (container memory.max); 125.8 GiB total (/proc/meminfo)
+# os         : Debian GNU/Linux 12 (bookworm), Linux 6.12.113+ x86_64
+# toolchain  : rustc 1.100.1 (20ddd0171 2026-11-25) | cargo 1.100.1 (3acc79c0c 2026-11-05) | release profile
+# shape      : metric line = median of the runs, in the shape the workload prints;
+#              `spread/N` line = min–max of that line's numeric tokens, in order,
+#              omitted when no token moved across the N runs.
+#              `*` marks a token whose unit changed between runs (not comparable).
+
+# loadavg    : 2.12 before the first run, 2.12 after the last (1-min, /proc/loadavg)
+
+Horizon milestone 1 benchmarks
+storage before :    0.798 ms / 100-push tick,     7.98 us/push (NBT round-trip snapshot)
+       spread/5: 0.787–0.928, 100–100, 7.87–9.28
+storage after  :    0.234 ms / 100-push tick,     2.34 us/push (Arc snapshot pipeline)
+       spread/5: 0.229–0.235, 100–100, 2.29–2.35
+storage speedup:     3.43x (70.8% less time)
+       spread/5: 3.36–3.95, 70.3–74.7
+
+# ---------------------------------------------------------------------------
+# Crash safety gate (separate command, NOT a horizon-bench selector):
+#   cargo test --release -p horizon-persistence --test crash_safety
+#   5/5 runs passed: kill -9 during save, reload must parse, no mixed iteration,
+#   and a restart re-save must be byte-stable. Command wall clock median 380 ms
+#   (min–max 359–382 ms, n=5, same session/machine as the block above).
+#   This is a pass/fail gate, not a throughput number: the wall clock includes
+#   process start, cargo overhead and the three kill-9 attempts.
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# HISTORICAL DIAGNOSTIC — single run collected 2026-12-12 on repo main 4a64b13.
+# Reproduced verbatim from git history for docs/audit-2026-12-12.md Class B.
+# It has no run count, no spread, no machine and no rustc version, so it is NOT
+# protocol-compliant: quote the median block above, never these numbers.
+# ---------------------------------------------------------------------------
 
 Horizon milestone 1 benchmarks
 

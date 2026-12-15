@@ -1,6 +1,35 @@
-# BASELINE STATUS (2026-12-12): single run, grandfathered.
-# Not protocol-compliant: no run count, spread, min/max, machine or rustc version.
-# Re-baseline under agents/optimizer.md before citing as a median; do not quote a spread for these.
+# Horizon benchmark baseline — protocol: agents/optimizer.md + docs/benchmarks.md
+# workload   : datapacks
+# runs       : 5 independent processes, serial, one session, one binary
+# generated  : 2026-12-15T19:37:51Z
+# cpu        : AMD EPYC 7B12
+# vcpus      : 4.0 (container cpu.max 400000/100000; /proc/cpuinfo lists 32)
+# ram        : 8.0 GiB (container memory.max); 125.8 GiB total (/proc/meminfo)
+# os         : Debian GNU/Linux 12 (bookworm), Linux 6.12.113+ x86_64
+# toolchain  : rustc 1.100.1 (20ddd0171 2026-11-25) | cargo 1.100.1 (3acc79c0c 2026-11-05) | release profile
+# shape      : metric line = median of the runs, in the shape the workload prints;
+#              `spread/N` line = min–max of that line's numeric tokens, in order,
+#              omitted when no token moved across the N runs.
+#              `*` marks a token whose unit changed between runs (not comparable).
+
+# loadavg    : 2.42 before the first run, 2.46 after the last (1-min, /proc/loadavg)
+
+Horizon datapack benchmarks
+pack load      :    57.96 ms (1001 functions, 1000 loot tables, 200 advancements, 100 density, 100 noise)
+       spread/5: 56.33–75.75, 1001–1001, 1000–1000, 200–200, 100–100, 100–100
+functions      :     2.98 M commands/s (1000000 commands)
+       spread/5: 2.96–3.02, 1000000–1000000
+loot rolls     :    19.26 M rolls/s
+       spread/5: 18.73–19.53
+advancements   :     8.44 M triggers/s
+       spread/5: 8.28–8.51
+
+# ---------------------------------------------------------------------------
+# HISTORICAL DIAGNOSTIC — single run collected 2026-12-12 on repo main 4a64b13.
+# Reproduced verbatim from git history for docs/audit-2026-12-12.md Class B.
+# It has no run count, no spread, no machine and no rustc version, so it is NOT
+# protocol-compliant: quote the median block above, never these numbers.
+# ---------------------------------------------------------------------------
 
 Horizon datapack benchmarks
 
