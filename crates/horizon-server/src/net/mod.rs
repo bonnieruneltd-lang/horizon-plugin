@@ -10,7 +10,10 @@
 //!
 //! I0 implemented `handshaking` → `status` ([`state`], [`handshake`], [`status`]).
 //! I1 adds `login` → `play`, zlib compression ([`compression`]), disconnects
-//! ([`disconnect`]) and offline-mode UUIDs ([`uuid`]).
+//! ([`disconnect`]) and offline-mode UUIDs ([`uuid`]). I2b adds the play
+//! handshake payloads ([`join`]: Join Game, Set Center Chunk, Synchronize Player
+//! Position), the bounded per-connection outbound queue ([`outbound`]) and the
+//! serverbound teleport confirmation ([`play`]).
 //!
 //! State-scoped ids: login-state ids are [`state::login`]; play-state ids are
 //! read from `horizon_ui::proto::{clientbound, serverbound}` and are not
@@ -21,7 +24,9 @@ pub mod connection;
 pub mod disconnect;
 pub mod frame;
 pub mod handshake;
+pub mod join;
 pub mod login;
+pub mod outbound;
 pub mod play;
 pub mod state;
 pub mod status;

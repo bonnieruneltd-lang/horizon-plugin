@@ -13,8 +13,19 @@
 //! chunk column (sections, heightmaps, block entities, light) and the
 //! protocol-763 `Chunk Data and Update Light` payload in
 //! [`world::chunk::encode_chunk_data`], plus the deterministic test chunk in
-//! [`world::fixture`]. Join Game, chunk streaming and movement are I2b; I2a opens
-//! no socket.
+//! [`world::fixture`].
+//!
+//! **I2b slice (join + streaming):** after `Login Success` the play loop enqueues
+//! and drains the world handshake — `Join Game` with a `horizon-nbt` registry
+//! codec (one overworld dimension; `the_void` at biome index 0 and `plains` at
+//! index 1, the index [`world::fixture::TEST_BIOME`] carries), `Set Center
+//! Chunk`, `Synchronize Player Position`, and one `Chunk Data` for the fixture
+//! column encoded with **vanilla 763 block-state ids** through
+//! [`world::vanilla`] (a missing mapping is an error, never air). The client's
+//! `Confirm Teleportation` is accepted, keep-alive is unchanged, and every
+//! world/data packet travels a bounded per-connection [`net::outbound`] queue
+//! whose overflow closes the session with a reason. The chunk is a static
+//! fixture: worldgen, chunk load/unload and real region streaming are I3+.
 //!
 //! Module layout follows ADR-0001 §1: `config`, `runtime`, `region`,
 //! `shutdown`, `net::{frame, state, handshake, status, login, play, compression,

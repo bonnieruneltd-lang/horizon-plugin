@@ -25,7 +25,12 @@
 //! caller-supplied cap, because the probe is also the thing that proves the
 //! server's caps hold.
 
+#![forbid(unsafe_code)]
+
 pub mod client;
 pub mod codec;
 pub mod harness;
+pub mod inflate;
 pub mod json;
+pub mod nbt;
+pub mod play;

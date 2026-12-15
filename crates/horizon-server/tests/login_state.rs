@@ -66,6 +66,45 @@ fn log_in(addr: SocketAddr, name: &str, threshold: i32) -> (ProtocolClient, Vec<
     (client, success)
 }
 
+/// Reads the four I2b play-bootstrap packets in wire order and confirms the
+/// teleport, returning the packet ids.
+///
+/// I1 asserted "the first play packet is a keep-alive"; I2b legitimately puts the
+/// world handshake in front of it. The bootstrap is *checked* here, not skipped:
+/// a change to it fails every I1 test that logs in.
+fn drain_bootstrap(client: &mut ProtocolClient) -> Vec<i32> {
+    let mut ids = Vec::new();
+    let mut teleport_id = None;
+    for index in 0..4 {
+        let payload = client.read_frame().expect("play bootstrap frame");
+        let (id, _) = horizon_core::wire::VarInt::read_from(&payload).expect("packet id");
+        ids.push(id.value());
+        if index == 2 {
+            // Synchronize Player Position: x, y, z (doubles), yaw, pitch
+            // (floats), flags (byte), then the teleport id as a VarInt.
+            let teleport_at = 1 + 8 * 3 + 4 * 2 + 1;
+            let (teleport, _) =
+                horizon_core::wire::VarInt::read_from(&payload[teleport_at..]).expect("teleport");
+            teleport_id = Some(teleport.value());
+        }
+    }
+    assert_eq!(
+        ids,
+        vec![
+            horizon_ui::clientbound::JOIN_GAME,
+            horizon_ui::clientbound::SET_CENTER_CHUNK,
+            horizon_ui::clientbound::PLAYER_POSITION,
+            horizon_ui::clientbound::CHUNK_DATA,
+        ],
+        "the I2b play bootstrap, in wire order"
+    );
+    let mut ack =
+        horizon_core::wire::VarInt::new(horizon_ui::serverbound::CONFIRM_TELEPORTATION).to_bytes();
+    horizon_core::wire::VarInt::new(teleport_id.expect("a teleport id")).write_to(&mut ack);
+    client.send_frame(&ack).expect("confirm teleportation");
+    ids
+}
+
 #[test]
 fn login_reaches_play_with_compression_and_answers_a_keep_alive() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -92,6 +131,10 @@ fn login_reaches_play_with_compression_and_answers_a_keep_alive() {
     expected.extend_from_slice(b"Steve");
     expected.push(0);
     assert_bytes_eq(&success, &expected, "Login Success payload");
+
+    // The world handshake arrives before the first keep-alive; it is checked
+    // here and the teleport confirmed, exactly as a client does.
+    drain_bootstrap(&mut client);
 
     // The keep-alive is one interval away, carries the configured id and a
     // monotonically increasing long, and the answered session stays open.
@@ -125,6 +168,7 @@ fn a_silent_client_is_disconnected_with_a_timeout_reason() {
     let addr = server.addr();
 
     let (mut client, _) = log_in(addr, "Steve", 256);
+    drain_bootstrap(&mut client);
     let id = expect_keep_alive(&mut client);
     assert_eq!(id, 1);
 
@@ -171,6 +215,7 @@ fn a_compressed_keep_alive_echo_is_accepted() {
     let addr = server.addr();
 
     let (mut client, _) = log_in(addr, "Steve", 8);
+    drain_bootstrap(&mut client);
     let first = expect_keep_alive(&mut client);
     answer_keep_alive(&mut client, first);
     let second = expect_keep_alive(&mut client);
@@ -431,6 +476,7 @@ fn a_keep_alive_echo_with_nothing_outstanding_disconnects() {
     let addr = server.addr();
 
     let (mut client, _) = log_in(addr, "Steve", 256);
+    drain_bootstrap(&mut client);
     // No keep-alive has been sent yet (interval 30 s): an echo is a protocol
     // error and must be refused with a reason, not ignored.
     answer_keep_alive(&mut client, 7);
@@ -492,6 +538,7 @@ fn a_client_that_sends_nothing_after_login_start_reaches_play() {
         0x02,
         "Login Success"
     );
+    drain_bootstrap(&mut client);
     let first = expect_keep_alive(&mut client);
     assert_eq!(first, 1, "play started without any login acknowledgement");
     answer_keep_alive(&mut client, first);
@@ -523,6 +570,7 @@ fn a_login_ack_from_a_1_20_2_client_is_an_unknown_play_packet() {
     let addr = server.addr();
 
     let (mut client, _) = log_in(addr, "Steve", 256);
+    drain_bootstrap(&mut client);
     client.send_frame(&[0x03]).expect("1.20.2 ack");
     let disconnect = client
         .read_frame_or_eof()

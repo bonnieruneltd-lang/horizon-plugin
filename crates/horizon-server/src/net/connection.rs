@@ -1,10 +1,10 @@
-//! Per-connection state machine (I1): `handshaking` → `status` or
-//! `login` → `play`.
+//! Per-connection state machine (I1 + I2b): `handshaking` → `status` or
+//! `login` → `play` → world bootstrap → keep-alive.
 //!
 //! One task per accepted connection (ADR-0001 §2). The task owns the socket for
 //! its whole life, so nothing else can write to it and no lock is taken anywhere
-//! in this module: the only shared value is `Arc<StatusInfo>`, which is
-//! immutable.
+//! in this module: the only shared values are `Arc<StatusInfo>` (immutable) and,
+//! once a region adapter exists, a bounded `mpsc` sender into the play loop.
 //!
 //! Sequence:
 //!
@@ -14,21 +14,26 @@
 //! 2. `status`: delegated to [`crate::net::status`] (I0, unchanged).
 //! 3. `login`: `Login Start` → `Set Compression` (when enabled) → `Login
 //!    Success`, then straight into play — protocol 763 has no login
-//!    acknowledgement. A malformed `Login Start`, a login-state frame over the
-//!    cap and an idle login all end in a `Disconnect` carrying a reason
-//!    component.
-//! 4. `play`: keep-alive. At most **one** keep-alive is outstanding; the next is
-//!    sent only after the previous one is answered, so a silent client is
-//!    disconnected `keep_alive_timeout` after the first unanswered keep-alive.
-//!    A graceful shutdown sends a play `Disconnect` and returns, so the drain
-//!    never waits on a blocked read.
+//!    acknowledgement.
+//! 4. `play` **bootstrap** (I2b): `Join Game`, `Set Center Chunk`,
+//!    `Synchronize Player Position` and one `Chunk Data and Update Light` for the
+//!    deterministic fixture column are enqueued into the connection's
+//!    [`OutboundQueue`] and then drained — enqueue-then-drain, so I2b streams
+//!    through the same path a future region adapter will use instead of doing a
+//!    one-shot write. The chunk is encoded with the vanilla 763 block-state ids
+//!    ([`crate::world::vanilla`]).
+//! 5. `play` loop: keep-alive stays exactly as I1 built it (at most one
+//!    outstanding, deadline = sent + timeout, a silent client is disconnected
+//!    `keep_alive_timeout` after the first unanswered keep-alive) and the client's
+//!    `Confirm Teleportation` is accepted. Any other serverbound id is an
+//!    unknown play packet and the disconnect reason names it.
 //!
 //! Play-state packet ids are read from the UI crate's table ([`PlayIds`]);
-//! login-state ids come from [`crate::net::state::login`].
-//!
-//! **I1 carries no world payload.** After `Login Success` a client receives
-//! keep-alives and disconnects only; Join Game and chunks are I2. That is a
-//! documented gap, not a half-sent world.
+//! login-state ids come from [`crate::net::state::login`]. Control packets
+//! (keep-alive, disconnect) are written directly, so a full data queue can never
+//! silence the liveness check; world/data packets go through the queue, whose
+//! depth is bounded and whose overflow ends the session with a reason
+//! ([`SessionEnd::OutboundOverflow`]).
 //!
 //! A successful login writes **two** log lines, at the two moments they
 //! describe: `login ok …` goes out as soon as `Login Success` is on the wire,
@@ -44,18 +49,21 @@ use crate::net::compression;
 use crate::net::disconnect;
 use crate::net::frame::{self, FrameError};
 use crate::net::handshake::{Handshake, HandshakeError, NextState, MAX_HANDSHAKE_FRAME};
+use crate::net::join;
 use crate::net::login::{self, LoginError, LoginStart, LOGIN_IDLE_TIMEOUT, MAX_LOGIN_FRAME};
-use crate::net::play::{self, PlayError, MAX_PLAY_FRAME};
+use crate::net::outbound::{Outbound, OutboundError, OutboundQueue};
+use crate::net::play::{self, PlayError, ServerboundPlay, MAX_PLAY_FRAME};
 use crate::net::state::{ClientboundId, ConnectionState, ServerboundId};
 use crate::net::status::{self, StatusError, StatusInfo, StatusOutcome};
 use crate::net::uuid::format_uuid;
+use crate::world::{fixture, vanilla, WorldError};
 use horizon_core::wire::WireError;
 use horizon_ui::{clientbound, serverbound};
 use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
 use tokio::net::TcpStream;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 
 /// Idle timeout for the very first frame (the handshake).
 pub const HANDSHAKE_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -67,6 +75,16 @@ pub struct PlayIds {
     pub keep_alive: ClientboundId,
     pub keep_alive_response: ServerboundId,
     pub disconnect: ClientboundId,
+    /// First play packet: the registry/dimension codec and the player identity.
+    pub join_game: ClientboundId,
+    /// Which chunk the client's view is centred on.
+    pub center_chunk: ClientboundId,
+    /// The spawn teleport, completed by [`Self::confirm_teleportation`].
+    pub player_position: ClientboundId,
+    /// `Chunk Data and Update Light` for the fixture column.
+    pub chunk_data: ClientboundId,
+    /// The client's echo of [`Self::player_position`].
+    pub confirm_teleportation: ServerboundId,
 }
 
 impl PlayIds {
@@ -75,6 +93,11 @@ impl PlayIds {
             keep_alive: ClientboundId(clientbound::KEEP_ALIVE),
             keep_alive_response: ServerboundId(serverbound::KEEP_ALIVE),
             disconnect: ClientboundId(clientbound::DISCONNECT),
+            join_game: ClientboundId(clientbound::JOIN_GAME),
+            center_chunk: ClientboundId(clientbound::SET_CENTER_CHUNK),
+            player_position: ClientboundId(clientbound::PLAYER_POSITION),
+            chunk_data: ClientboundId(clientbound::CHUNK_DATA),
+            confirm_teleportation: ServerboundId(serverbound::CONFIRM_TELEPORTATION),
         }
     }
 }
@@ -88,6 +111,10 @@ pub struct ConnectionContext {
     keep_alive_interval: Duration,
     keep_alive_timeout: Duration,
     ids: PlayIds,
+    /// `[server].max_players`, announced in Join Game.
+    max_players: i32,
+    /// Depth of this connection's outbound queue.
+    outbound_depth: usize,
 }
 
 impl ConnectionContext {
@@ -98,7 +125,23 @@ impl ConnectionContext {
             keep_alive_interval: config.keep_alive_interval,
             keep_alive_timeout: config.keep_alive_timeout,
             ids: PlayIds::protocol_763(),
+            max_players: i32::try_from(config.max_players).unwrap_or(i32::MAX),
+            outbound_depth: OutboundQueue::DEFAULT_DEPTH,
         }
+    }
+
+    /// Overrides the outbound queue depth.
+    ///
+    /// Production always uses [`OutboundQueue::DEFAULT_DEPTH`]; tests use a tiny
+    /// depth to prove that a full queue ends the session instead of growing.
+    pub fn with_outbound_depth(mut self, depth: usize) -> Self {
+        self.outbound_depth = depth;
+        self
+    }
+
+    /// The outbound queue depth this context was built with.
+    pub fn outbound_depth(&self) -> usize {
+        self.outbound_depth
     }
 }
 
@@ -113,7 +156,14 @@ pub enum SessionEnd {
     KeepAliveMismatch { expected: i64, got: i64 },
     /// A keep-alive answer arrived with no keep-alive outstanding.
     KeepAliveUnexpected { id: i64 },
-    /// A packet arrived that I1 does not accept in play.
+    /// The client confirmed a teleport id the server did not send next.
+    TeleportMismatch { expected: i32, got: i32 },
+    /// A teleport confirmation arrived with no teleport outstanding.
+    TeleportUnexpected { id: i32 },
+    /// The outbound queue refused a packet: the session closes instead of
+    /// buffering without bound.
+    OutboundOverflow { id: i32 },
+    /// A packet arrived that play does not accept.
     UnknownPacket { id: i32 },
     /// A frame could not be decoded; the connection is closed with a reason.
     Protocol { reason: String },
@@ -128,6 +178,9 @@ impl SessionEnd {
             Self::KeepAliveTimeout { .. } => "keep-alive timeout",
             Self::KeepAliveMismatch { .. } => "keep-alive mismatch",
             Self::KeepAliveUnexpected { .. } => "unexpected keep-alive",
+            Self::TeleportMismatch { .. } => "teleport id mismatch",
+            Self::TeleportUnexpected { .. } => "unexpected teleport confirmation",
+            Self::OutboundOverflow { .. } => "outbound queue overflow",
             Self::UnknownPacket { .. } => "unknown packet",
             Self::Protocol { .. } => "protocol error",
             Self::Shutdown => "server shutting down",
@@ -208,6 +261,8 @@ pub enum ConnectionError {
     Frame(#[from] FrameError),
     #[error("wire failed: {0}")]
     Wire(#[from] WireError),
+    #[error("world payload failed: {0}")]
+    World(#[from] WorldError),
     #[error("disconnect payload failed: {0}")]
     Disconnect(#[from] disconnect::DisconnectError),
     #[error("io failed: {0}")]
@@ -365,7 +420,7 @@ async fn log_in(
     // has read `Login Success`, so the server enters play without reading
     // anything else in login. (764 added an ack with the configuration state;
     // waiting for it here would time out every 1.20.1 client.)
-    let end = play_session(&mut stream, &context, compression, &mut shutdown).await?;
+    let end = play_session(&mut stream, &context, compression, &mut shutdown, None).await?;
     Ok(ConnectionOutcome::Login {
         name: start.name,
         uuid,
@@ -377,6 +432,10 @@ async fn log_in(
 #[derive(Debug)]
 enum Wake {
     Frame(Result<Vec<u8>, FrameError>),
+    /// A packet arrived on the connection's ingress channel (a region adapter).
+    Outbound(Outbound),
+    /// Every ingress sender is gone; stop selecting on the channel.
+    IngressClosed,
     Tick,
     Deadline,
     Shutdown,
@@ -390,16 +449,81 @@ async fn wait_until(deadline: Option<tokio::time::Instant>) {
     }
 }
 
-/// The play loop: keep-alive and disconnect only (I2 adds the world).
+/// Waits for one ingress packet; never resolves when no adapter sender was
+/// handed to this session, so the select arm stays quiet.
+async fn receive(ingress: &mut Option<mpsc::Receiver<Outbound>>) -> Option<Outbound> {
+    match ingress {
+        Some(receiver) => receiver.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// The packets the I2b play handshake enqueues, in wire order: Join Game, the
+/// centre chunk, the spawn teleport, then the fixture column.
+///
+/// Built **before** anything is queued so a registry/mapping/encode failure is a
+/// `Disconnect` carrying a reason rather than a half-sent world.
+fn bootstrap_packets(context: &ConnectionContext) -> Result<Vec<Outbound>, ConnectionError> {
+    let ids = context.ids;
+    let join = join::JoinGame::server(context.max_players);
+    let join_body = join::encode_join_game_body(&join)?;
+    // Client-facing copy only: the world keeps Horizon ids (I2a goldens).
+    let chunk_body = vanilla::encode_client_chunk_body(&fixture::column())?;
+    Ok(vec![
+        Outbound::new(ids.join_game, join_body),
+        Outbound::new(
+            ids.center_chunk,
+            join::encode_set_center_chunk_body(fixture::TEST_CHUNK_X, fixture::TEST_CHUNK_Z),
+        ),
+        Outbound::new(
+            ids.player_position,
+            join::encode_player_position_body(&join::PlayerPosition::spawn()),
+        ),
+        Outbound::new(ids.chunk_data, chunk_body),
+    ])
+}
+
+/// Writes every queued packet, oldest first.
+///
+/// Called from the loop's top level only, never from inside a `select!` arm: the
+/// read future borrows the stream, and this task is the queue's only owner.
+async fn drain_outbound(
+    queue: &mut OutboundQueue,
+    stream: &mut TcpStream,
+    compression: Option<i32>,
+) -> Result<(), ConnectionError> {
+    while let Some(packet) = queue.pop() {
+        let payload = packet.encode();
+        frame::write_frame_compressed(stream, &payload, compression).await?;
+    }
+    Ok(())
+}
+
+/// The id of the packet a refusal named, for the session-end record.
+fn refused_packet_id(error: OutboundError) -> i32 {
+    match error {
+        OutboundError::Full { id, .. } | OutboundError::TooLarge { id, .. } => id,
+        OutboundError::Closed => 0,
+    }
+}
+
+/// The play loop: world bootstrap, keep-alive, teleport confirmation and the
+/// per-connection outbound queue.
+///
+/// `ingress` is the receiving half of a channel a region adapter (I3+) holds the
+/// sender of; `serve` passes `None` until an adapter owns one, and the tests pass
+/// a channel to prove the path. Control packets (keep-alive, disconnect) are
+/// written directly; world/data packets go through the queue.
 ///
 /// At most one keep-alive is outstanding: `Wake::Tick` sends a new one only when
 /// `pending` is `None`, so the deadline (`sent + timeout`) is the hard bound on a
 /// silent client and cannot slide forward on every tick.
-async fn play_session(
+pub async fn play_session(
     stream: &mut TcpStream,
     context: &ConnectionContext,
     compression: Option<i32>,
     shutdown: &mut watch::Receiver<bool>,
+    ingress: Option<mpsc::Receiver<Outbound>>,
 ) -> Result<SessionEnd, ConnectionError> {
     let interval = context.keep_alive_interval;
     let timeout = context.keep_alive_timeout;
@@ -409,13 +533,49 @@ async fn play_session(
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut next_keep_alive: i64 = 1;
     let mut pending: Option<(i64, tokio::time::Instant)> = None;
+    // The bootstrap teleport is outstanding until the client confirms it.
+    let mut outstanding_teleport: Option<i32> = Some(join::TELEPORT_ID);
+    let mut queue = OutboundQueue::with_capacity(context.outbound_depth);
+    let mut ingress = ingress;
+    let mut ingress_open = ingress.is_some();
+
+    // I2b handshake: enqueue the whole bootstrap, then drain. The socket write
+    // order is the queue order, and the same path carries every later update.
+    let bootstrap = match bootstrap_packets(context) {
+        Ok(packets) => packets,
+        Err(error) => {
+            let reason = format!("Server could not build the world payload: {error}");
+            send_play_disconnect(stream, ids.disconnect, &reason, compression).await;
+            return Ok(SessionEnd::Protocol { reason });
+        }
+    };
+    for packet in bootstrap {
+        if let Err(error) = queue.push(packet) {
+            // Flush what still fits, then say why; the queue never grows.
+            drain_outbound(&mut queue, stream, compression).await?;
+            let reason = format!("Outbound queue refused a packet: {error}");
+            send_play_disconnect(stream, ids.disconnect, &reason, compression).await;
+            return Ok(SessionEnd::OutboundOverflow {
+                id: refused_packet_id(error),
+            });
+        }
+    }
+    drain_outbound(&mut queue, stream, compression).await?;
 
     loop {
+        // Anything queued since the last wake goes out here, at the loop's top
+        // level: no select arm writes while the read future holds the stream.
+        drain_outbound(&mut queue, stream, compression).await?;
+
         let deadline = pending.map(|(_, sent)| sent + timeout);
         let wake = tokio::select! {
             biased;
             _ = shutdown.changed() => Wake::Shutdown,
             frame = frame::read_frame_compressed(stream, MAX_PLAY_FRAME, compression) => Wake::Frame(frame),
+            packet = receive(&mut ingress), if ingress_open => match packet {
+                Some(packet) => Wake::Outbound(packet),
+                None => Wake::IngressClosed,
+            },
             _ = ticker.tick() => Wake::Tick,
             _ = wait_until(deadline), if deadline.is_some() => Wake::Deadline,
         };
@@ -441,9 +601,24 @@ async fn play_session(
                     pending = Some((id, tokio::time::Instant::now()));
                 }
             }
+            Wake::Outbound(packet) => {
+                if let Err(error) = queue.push(packet) {
+                    drain_outbound(&mut queue, stream, compression).await?;
+                    let reason = format!("Outbound queue refused a packet: {error}");
+                    send_play_disconnect(stream, ids.disconnect, &reason, compression).await;
+                    return Ok(SessionEnd::OutboundOverflow {
+                        id: refused_packet_id(error),
+                    });
+                }
+            }
+            Wake::IngressClosed => ingress_open = false,
             Wake::Frame(Ok(payload)) => {
-                match play::decode_keep_alive(ids.keep_alive_response, &payload) {
-                    Ok(got) => match pending {
+                match play::decode_serverbound(
+                    ids.keep_alive_response,
+                    ids.confirm_teleportation,
+                    &payload,
+                ) {
+                    Ok(ServerboundPlay::KeepAlive(got)) => match pending {
                         None => {
                             let reason = format!("Unexpected keep-alive {got}: none outstanding");
                             send_play_disconnect(stream, ids.disconnect, &reason, compression)
@@ -459,9 +634,28 @@ async fn play_session(
                         }
                         Some(_) => pending = None,
                     },
+                    Ok(ServerboundPlay::ConfirmTeleportation(got)) => match outstanding_teleport {
+                        None => {
+                            let reason =
+                                format!("Unexpected teleport confirmation {got}: none outstanding");
+                            send_play_disconnect(stream, ids.disconnect, &reason, compression)
+                                .await;
+                            return Ok(SessionEnd::TeleportUnexpected { id: got });
+                        }
+                        Some(expected) if expected != got => {
+                            let reason =
+                                format!("Teleport id mismatch: expected {expected}, got {got}");
+                            send_play_disconnect(stream, ids.disconnect, &reason, compression)
+                                .await;
+                            return Ok(SessionEnd::TeleportMismatch { expected, got });
+                        }
+                        Some(_) => outstanding_teleport = None,
+                    },
                     Err(PlayError::UnknownPacketId { id, .. }) => {
-                        let reason =
-                            format!("Unexpected packet {id} in play (I1 accepts keep-alive only)");
+                        let reason = format!(
+                            "Unexpected packet {id} in play (accepting keep-alive and confirm \
+                             teleportation only)"
+                        );
                         send_play_disconnect(stream, ids.disconnect, &reason, compression).await;
                         return Ok(SessionEnd::UnknownPacket { id });
                     }
@@ -527,6 +721,20 @@ mod tests {
             ServerboundId(serverbound::KEEP_ALIVE)
         );
         assert_eq!(ids.disconnect, ClientboundId(clientbound::DISCONNECT));
+        assert_eq!(ids.join_game, ClientboundId(clientbound::JOIN_GAME));
+        assert_eq!(
+            ids.center_chunk,
+            ClientboundId(clientbound::SET_CENTER_CHUNK)
+        );
+        assert_eq!(
+            ids.player_position,
+            ClientboundId(clientbound::PLAYER_POSITION)
+        );
+        assert_eq!(ids.chunk_data, ClientboundId(clientbound::CHUNK_DATA));
+        assert_eq!(
+            ids.confirm_teleportation,
+            ServerboundId(serverbound::CONFIRM_TELEPORTATION)
+        );
         // The two directions must not share a number, and the play disconnect
         // must not be the login disconnect (763 keeps them in different states).
         assert_ne!(ids.keep_alive.0, ids.keep_alive_response.0);
@@ -535,6 +743,74 @@ mod tests {
             crate::net::state::login::DISCONNECT.0,
             "play and login disconnect ids are state-scoped"
         );
+    }
+
+    /// A context built without a config file: unit tests of the play loop and of
+    /// the bootstrap do not need a loaded ruleset.
+    fn test_context(outbound_depth: usize) -> ConnectionContext {
+        ConnectionContext {
+            status: Arc::new(StatusInfo {
+                version_name: "1.20.1".to_string(),
+                protocol: horizon_ui::PROTOCOL_VERSION,
+                max_players: 20,
+                online: 0,
+                motd: "Horizon unit test".to_string(),
+            }),
+            compression: None,
+            keep_alive_interval: Duration::from_secs(1),
+            keep_alive_timeout: Duration::from_secs(2),
+            ids: PlayIds::protocol_763(),
+            max_players: 20,
+            outbound_depth,
+        }
+    }
+
+    #[test]
+    fn the_bootstrap_is_join_center_position_chunk_in_wire_order() {
+        let context = test_context(OutboundQueue::DEFAULT_DEPTH);
+        let packets = bootstrap_packets(&context).expect("the fixture column encodes for a client");
+        let ids: Vec<i32> = packets.iter().map(|packet| packet.id).collect();
+        assert_eq!(
+            ids,
+            vec![
+                clientbound::JOIN_GAME,
+                clientbound::SET_CENTER_CHUNK,
+                clientbound::PLAYER_POSITION,
+                clientbound::CHUNK_DATA,
+            ],
+            "Join Game first, then the centre chunk, the teleport and the column"
+        );
+        // The chunk body is the mapped fixture column, not an empty world: 24
+        // sections (three populated), heightmaps NBT and the light arrays.
+        assert_eq!(
+            packets[3].body.len(),
+            11_783,
+            "the fixture column's Chunk Data body (11 784 with its one-byte id)"
+        );
+    }
+
+    #[test]
+    fn a_queue_too_small_for_the_bootstrap_refuses_instead_of_growing() {
+        let context = test_context(2);
+        let packets = bootstrap_packets(&context).expect("the fixture column encodes for a client");
+        let mut queue = OutboundQueue::with_capacity(context.outbound_depth());
+        let mut refused = None;
+        for packet in packets {
+            if let Err(error) = queue.push(packet) {
+                refused = Some(error);
+                break;
+            }
+        }
+        assert_eq!(
+            refused,
+            Some(OutboundError::Full {
+                id: clientbound::PLAYER_POSITION,
+                depth: 2
+            }),
+            "the third bootstrap packet is refused"
+        );
+        assert_eq!(queue.len(), 2, "the queue stopped at its depth");
+        assert_eq!(context.outbound_depth(), 2);
     }
 
     #[test]

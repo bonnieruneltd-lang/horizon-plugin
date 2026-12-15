@@ -24,12 +24,13 @@
 //! [`registry::BlockState`] ids are **Horizon's** stable registry ids, not
 //! vanilla's global block-state ids. A 763 client resolves every value in a
 //! paletted container against its own block-state registry, so a chunk encoded
-//! with Horizon ids is byte-correct but renders wrong blocks until I2b/I3 add
-//! the Horizon id -> vanilla 763 state id mapping. The byte format does not
-//! change when that mapping lands; only the values do. Biomes are the same
-//! story with a twist: their ids are positions in the *dynamic* biome registry
-//! the Join Game packet declares, so I2b must declare the fixture's biome at the
-//! index [`fixture::TEST_BIOME`] uses.
+//! with Horizon ids is byte-correct but renders wrong blocks. [`vanilla`] is the
+//! one-way `Horizon id -> vanilla 763 state id` adapter used only on the
+//! client-encode path (`vanilla::client_column`); the world model, the codec and
+//! the I2a golden byte traces keep Horizon ids. A missing mapping is an error.
+//! Biomes are positions in the *dynamic* biome registry the Join Game packet
+//! declares, so I2b declares the fixture's biome at the index
+//! [`fixture::TEST_BIOME`] uses.
 //!
 //! ## Invariants
 //!
@@ -50,6 +51,7 @@ pub mod light;
 pub mod palette;
 pub mod registry;
 pub mod section;
+pub mod vanilla;
 
 use horizon_core::wire::WireError;
 use thiserror::Error;
@@ -132,6 +134,8 @@ pub enum WorldError {
     NegativeLength { field: &'static str, value: i32 },
     #[error("block id {id} is not in the registry")]
     UnknownBlock { id: u32 },
+    #[error("block id {id} has no vanilla 763 state mapping (refusing to send air)")]
+    NoVanillaMapping { id: u32 },
     #[error("payload is truncated: {needed} bytes needed, {available} available")]
     Truncated { needed: usize, available: usize },
     #[error("{0} trailing bytes after the chunk data payload")]
