@@ -1,7 +1,9 @@
 # Session handoff — 2026-12-15 (lead developer)
 
-State of `main` at handoff: `cbdc968`, pushed to origin. Gate: fmt exit 0,
-clippy `-D warnings` exit 0, `cargo test --workspace` 552 passed, 0 failed.
+State of `main` at handoff: `d075e93` (this file), pushed to origin. Gate on the
+clean tree at `cbdc968`: fmt exit 0, clippy `-D warnings` exit 0,
+`cargo test --workspace` 552 passed, 0 failed. Only this document changed after
+that gate run.
 
 ## Merged this session
 
