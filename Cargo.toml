@@ -20,6 +20,7 @@ members = [
     "crates/horizon-datapack",
     "crates/horizon-ui",
     "crates/horizon-server",
+    "crates/horizon-probe",
     "crates/horizon-bench",
 ]
 

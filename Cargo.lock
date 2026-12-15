@@ -228,6 +228,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "horizon-probe"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+]
+
+[[package]]
 name = "horizon-progression"
 version = "0.1.0"
 dependencies = [
@@ -260,6 +267,7 @@ dependencies = [
 name = "horizon-server"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "horizon-core",
  "horizon-region",
  "horizon-text",
