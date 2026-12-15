@@ -1,6 +1,7 @@
 # Horizon benchmark baseline — protocol: agents/optimizer.md + docs/benchmarks.md
 # workload   : ops
 # runs       : 5 independent processes, serial, one session, one binary
+# commit     : 7f4f71d + I1 working tree (I1 was unmerged at measurement time; it merged later as ccb4169)
 # generated  : 2026-12-15T19:37:05Z
 # cpu        : AMD EPYC 7B12
 # vcpus      : 4.0 (container cpu.max 400000/100000; /proc/cpuinfo lists 32)

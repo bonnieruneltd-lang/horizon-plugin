@@ -24,6 +24,8 @@ horizon-ops.workspace = true
 horizon-voice.workspace = true
 horizon-redstone.workspace = true
 horizon-datapack.workspace = true
+horizon-ui.workspace = true
+horizon-server.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 

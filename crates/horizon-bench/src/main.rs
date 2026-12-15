@@ -41,6 +41,13 @@ use horizon_progression::{
 };
 use horizon_redstone::{Block, FastEngine, RedstoneEngine, ReferenceEngine};
 use horizon_region::{Scheduler, TaskPriority};
+use horizon_server::net::frame;
+use horizon_server::net::handshake::{Handshake, NextState};
+use horizon_server::net::play::encode_keep_alive;
+use horizon_server::net::state::ClientboundId;
+use horizon_server::net::status::{encode_status_response, StatusInfo};
+use horizon_server::region::RegionSet;
+use horizon_server::ServerConfig;
 use horizon_storage::{piston_move, MemoryWorld, PistonMoveRequest, PistonRules, PistonWorld};
 use horizon_voice::{OpusCodec, Packet, VoiceServer};
 use std::hint::black_box;
@@ -118,7 +125,11 @@ fn main() {
 }
 
 /// Every selector the harness accepts. No selector means the full default run.
-const SELECTORS: [&str; 9] = [
+///
+/// `server` is opt-in (not in the default run) so the committed `phase0`
+/// baseline keeps the shape it was measured in; it measures the `horizon-server`
+/// lib API in-process, never a socket.
+const SELECTORS: [&str; 10] = [
     "storage",
     "gameplay",
     "progression",
@@ -128,6 +139,7 @@ const SELECTORS: [&str; 9] = [
     "voice",
     "redstone",
     "datapacks",
+    "server",
 ];
 
 /// Run one pass of a selector exactly as before; the numbers are unchanged.
@@ -168,6 +180,10 @@ fn run_workloads(selector: Option<&str>) {
         Some("datapacks") => {
             println!("Horizon datapack benchmarks\n");
             bench_datapacks();
+        }
+        Some("server") => {
+            println!("Horizon server benchmarks\n");
+            bench_server();
         }
         _ => {
             println!("Horizon phase 0 benchmarks\n");
@@ -263,6 +279,7 @@ fn print_header(selector: Option<&str>, runs: usize, sources: &[String]) {
         println!("# sources    : {}", names.join(" "));
     }
     println!("# generated  : {}", utc_timestamp());
+    println!("# commit     : {}", commit_stamp(sources));
     println!("# cpu        : {}", cpu_model());
     println!("# vcpus      : {}", cpu_quota());
     println!("# ram        : {}", memory_limits());
@@ -282,6 +299,45 @@ fn print_header(selector: Option<&str>, runs: usize, sources: &[String]) {
     println!("#              omitted when no token moved across the N runs.");
     println!("#              `*` marks a token whose unit changed between runs (not comparable).");
     println!();
+}
+
+/// The measured tree, so a number is never quoted without the commit it came
+/// from (review note `docs/reviews/2026-12-15-bench-rebaseline.md`).
+///
+/// `--aggregate` folds files that were measured elsewhere, so it cannot know the
+/// tree: it says so instead of stamping the current HEAD onto old numbers.
+fn commit_stamp(sources: &[String]) -> String {
+    if !sources.is_empty() {
+        return "not recorded (--aggregate folds saved files; stamp the runs that produced them)"
+            .to_string();
+    }
+    let head = match std::process::Command::new("git")
+        .args(["rev-parse", "--short=7", "HEAD"])
+        .output()
+    {
+        Ok(output) if output.status.success() => {
+            String::from_utf8_lossy(&output.stdout).trim().to_string()
+        }
+        _ => return "unknown (git unavailable; the tree cannot be identified)".to_string(),
+    };
+    let dirty = std::process::Command::new("git")
+        .args(["status", "--porcelain"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).lines().count());
+    describe_tree(&head, dirty)
+}
+
+/// Renders the tree state: clean, dirty (with the path count) or unknown.
+fn describe_tree(head: &str, dirty: Option<usize>) -> String {
+    match dirty {
+        Some(0) => format!("{head} (clean working tree)"),
+        Some(count) => format!(
+            "{head} + uncommitted working tree ({count} changed paths when the header was written)"
+        ),
+        None => format!("{head} (working-tree state unknown: git status failed)"),
+    }
 }
 
 fn first_line_matching(path: &str, predicate: impl Fn(&str) -> bool) -> Option<String> {
@@ -1948,6 +2004,121 @@ fn bench_datapacks() {
     );
 }
 
+/// `horizon-server` library workloads (I1 merged: config, frame/compression
+/// codecs, status JSON, region set).
+///
+/// Everything here is an in-process call into the lib API. There is no TCP
+/// connection, no tokio runtime, no region actor task and no compression, so
+/// these are floors for the code a tick or a connection handler runs — **not**
+/// tick latency under load and **not** status-ping RTT. Both of those stay named
+/// gaps in `docs/benchmarks.md` until the integrator ships a tick loop and a
+/// queue-work injection point.
+fn bench_server() {
+    // Region tick floor: a configured set with nothing queued. Handles are
+    // resolved once, so the timer measures `run_tick`, not a BTreeMap lookup.
+    let ids: Vec<RegionId> = (0..8u32).map(RegionId).collect();
+    let set = RegionSet::build(&ids, 1024, std::time::Duration::from_secs(1));
+    let runtimes: Vec<_> = ids
+        .iter()
+        .map(|id| set.region(*id).expect("configured region").clone())
+        .collect();
+    let ticks = 200_000u32;
+    let start = Instant::now();
+    for _ in 0..ticks {
+        for runtime in &runtimes {
+            black_box(runtime.run_tick());
+        }
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "region tick    : {:>8.3} us/tick ({} regions, empty queues; one run_tick per region per set tick)",
+        elapsed.as_secs_f64() * 1e6 / f64::from(ticks),
+        runtimes.len()
+    );
+    println!(
+        "zero regions   : not measured — a zero-region set has nothing to tick (named gap, not a zero)"
+    );
+
+    // Status view model + the server-side write path: JSON build, packet id,
+    // string prefix, frame length prefix. No socket is touched.
+    let rules = horizon_core::WorldRules::shipped().expect("shipped world rules");
+    let config = ServerConfig::from_rules(
+        std::path::PathBuf::from("data/horizon_world_rules.toml"),
+        rules,
+    )
+    .expect("server config from shipped rules");
+    let info = StatusInfo::from_config(&config);
+
+    let builds = 200_000u32;
+    let start = Instant::now();
+    let mut json_len = 0usize;
+    for _ in 0..builds {
+        let json = info.response_json();
+        json_len = json.len();
+        black_box(json);
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "status json    : {:>8.3} us/build ({json_len}-byte JSON, protocol {})",
+        elapsed.as_secs_f64() * 1e6 / f64::from(builds),
+        info.protocol
+    );
+
+    let frames = 100_000u32;
+    let start = Instant::now();
+    let mut frame_len = 0usize;
+    for _ in 0..frames {
+        let payload = encode_status_response(&info).expect("status response");
+        let frame = frame::encode_frame(&payload).expect("status frame");
+        frame_len = frame.len();
+        black_box(frame);
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "status frame   : {:>8.3} us/frame ({frame_len}-byte frame incl. length prefix; JSON build + id + string prefix + framing)",
+        elapsed.as_secs_f64() * 1e6 / f64::from(frames)
+    );
+
+    // Handshake decode: the first packet every connection reads.
+    let handshake_payload = Handshake {
+        protocol: info.protocol,
+        server_address: "localhost".to_string(),
+        server_port: 25565,
+        next_state: NextState::Status,
+    }
+    .encode()
+    .expect("handshake payload");
+    let decodes = 2_000_000u32;
+    let start = Instant::now();
+    for _ in 0..decodes {
+        black_box(Handshake::decode(&handshake_payload).expect("handshake decodes"));
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "handshake      : {:>8.3} us/decode ({}-byte payload, status next state)",
+        elapsed.as_secs_f64() * 1e6 / f64::from(decodes),
+        handshake_payload.len()
+    );
+
+    // Keep-alive payload encode: the one play packet I1 sends on a timer. The
+    // id comes from the horizon-ui table, never from a second copy here.
+    let clientbound = ClientboundId(horizon_ui::clientbound::KEEP_ALIVE);
+    let encodes = 5_000_000u32;
+    let start = Instant::now();
+    for index in 0..encodes {
+        black_box(encode_keep_alive(clientbound, i64::from(index)));
+    }
+    let elapsed = start.elapsed();
+    println!(
+        "keep alive     : {:>8.3} us/encode (9-byte payload, id from the horizon-ui table)",
+        elapsed.as_secs_f64() * 1e6 / f64::from(encodes)
+    );
+
+    println!(
+        "scope          : in-process lib calls; no socket, no tokio runtime, no compression, no client parse"
+    );
+}
+
 #[cfg(test)]
 mod clock_tests {
     use super::civil_from_days;
@@ -1957,5 +2128,30 @@ mod clock_tests {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(59), (1970, 3, 1));
         assert_eq!(civil_from_days(11_016), (2000, 2, 29));
+    }
+}
+
+#[cfg(test)]
+mod commit_stamp_tests {
+    use super::describe_tree;
+
+    #[test]
+    fn a_clean_tree_is_stamped_as_clean() {
+        assert_eq!(
+            describe_tree("ccb4169", Some(0)),
+            "ccb4169 (clean working tree)"
+        );
+    }
+
+    #[test]
+    fn a_dirty_tree_says_so_instead_of_claiming_the_commit() {
+        let stamp = describe_tree("7f4f71d", Some(3));
+        assert!(stamp.starts_with("7f4f71d + uncommitted working tree (3 changed paths"));
+        assert!(!stamp.contains("(clean"));
+    }
+
+    #[test]
+    fn an_unknown_tree_state_is_not_silently_stamped_clean() {
+        assert!(describe_tree("ccb4169", None).contains("unknown"));
     }
 }
