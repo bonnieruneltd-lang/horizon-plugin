@@ -27,11 +27,11 @@ scope is wrong.
 ## 2. Scope & owned files
 
 Exact globs and files, not adjectives. Shared files name their sole writer
-(ADR-0001 §3). Everything unnamed is out of scope, and say so.
+(`AGENTS.md` roles). Everything unnamed is out of scope, and say so.
 
 ```
 Owned:            <crates/<crate>/**>, <tests/…>, <docs/…>
-Shared, writer:   <file>  ->  <role>   (ADR-0001 §3)
+Shared, writer:   <file>  ->  <role>   (AGENTS.md roles)
 Not mine:         <glob/area owned by another role>
 ```
 

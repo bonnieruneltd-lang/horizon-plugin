@@ -13,8 +13,10 @@ layer is incomplete.
 ## Owns
 
 - New `crates/horizon-server` crate and `horizon-server` binary.
-- Protocol codec: VarInt/VarLong, packet framing, handshake/status/login/play
-  state machine, compression, keep-alive, clean disconnect.
+- Protocol codec: framing in `horizon_server::net::frame`; VarInt/VarLong and
+  string primitives from `horizon_core::wire`, never a second copy (ADR-0001
+  §5); handshake/status/login/play state machine, compression, keep-alive,
+  clean disconnect.
 - Chunk/world layer: block registry, 16³ palette sections, block entities,
   chunk load/unload, region assignment, player/inventory state.
 - Region runtime: one write owner per region using `horizon-region`; cross-region
@@ -28,8 +30,8 @@ layer is incomplete.
 
 ## Does not own
 
-- Menu/GUI/chat/tab/scoreboard packet presentation or resource-pack UI
-  (UI developer).
+- Menu/GUI/chat/tab/scoreboard payload encoders and their play-state packet
+  ids, or resource-pack UI (UI developer).
 - New feature rule engines (feature implementer).
 - Changing parity/acceptance tests to make a feature pass (bug tester signs off).
 - Enabling gameplay flags. Flags are flipped only after an end-to-end server
