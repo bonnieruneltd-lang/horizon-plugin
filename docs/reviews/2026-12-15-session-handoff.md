@@ -28,6 +28,26 @@ play keep-alive with timeout disconnect, clean shutdown. It does **not** send
 Join Game or chunks, so a vanilla client logs in and sees nothing. No feature
 flag is enabled.
 
+## Second pause — I2b is on a WIP branch, not on `main`
+
+`main` stays green at `fc322f2` (552 tests). The in-flight I2b work (Join Game,
+position/chunk bodies, outbound queue, Horizon -> vanilla 763 block-id mapping)
+and the probe's join/stream suite are committed and pushed on
+**`wip/i2b-join-streaming`** (`4090a21`), with a full checkpoint note in
+`docs/reviews/2026-12-15-i2b-wip-checkpoint.md`.
+
+State of that branch: `fmt` 0, `clippy -D warnings` 0, `cargo test --workspace`
+**fails on one probe test** (`join_streams_the_fixture_column_in_order`: the join
+path re-encodes the fixture with an auto palette, so section 2 is 4-bit indirect
+instead of I2a's pinned 9-bit direct; both are legal 763, so the fix is a spec
+decision, not a code bug). Two S2 wire bugs found in review were already fixed
+there: Set Center Chunk now writes two VarInts (2-byte body) and Synchronize
+Player Position is 34 bytes again (no `dismount_vehicle` byte).
+
+Resume: `git checkout wip/i2b-join-streaming`, settle the palette-policy
+question, re-run the probe + `join_state.rs` + the full gate, then review/merge
+and complete task_0006.
+
 ## Next unblocked milestone: I2b (join + streaming)
 
 1. **Id mapping.** `world::registry` ids are Horizon ids; a 763 client resolves
