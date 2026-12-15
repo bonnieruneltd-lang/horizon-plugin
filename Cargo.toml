@@ -19,6 +19,7 @@ members = [
     "crates/horizon-redstone",
     "crates/horizon-datapack",
     "crates/horizon-ui",
+    "crates/horizon-server",
     "crates/horizon-bench",
 ]
 
@@ -48,11 +49,12 @@ horizon-voice = { path = "crates/horizon-voice" }
 horizon-redstone = { path = "crates/horizon-redstone" }
 horizon-datapack = { path = "crates/horizon-datapack" }
 horizon-ui = { path = "crates/horizon-ui" }
+horizon-server = { path = "crates/horizon-server" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", "sync", "fs", "io-util", "net"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", "sync", "fs", "io-util", "net", "signal"] }
 thiserror = "2"
 libloading = "0.8"
 tempfile = "3"

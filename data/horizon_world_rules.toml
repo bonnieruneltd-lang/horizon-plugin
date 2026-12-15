@@ -12,6 +12,27 @@ minecraft_version = "1.20.1"
 protocol = 763
 datapack_pack_format = 15
 
+[server]
+# Server-only settings (ADR-0001 §7): the same file is the server config, so
+# there is no second file and no overlay. Everything here is validated strictly
+# at startup; an unknown key is an error naming this file and the key.
+#
+# Bind loopback by default: a dev server must not be reachable from the network
+# by accident. `port = 0` asks the OS for an ephemeral port (tests and CI).
+bind = "127.0.0.1"
+port = 25565
+# 0 = std::thread::available_parallelism() clamped to >= 1.
+worker_threads = 0
+# Upper bound on the graceful drain after the first SIGTERM/SIGINT.
+shutdown_drain_secs = 5
+# Concurrent accepted connections; further accepts are refused until one closes.
+max_connections = 64
+motd = "Horizon 1.20.1"
+max_players = 20
+# Region ids owned by this process, one actor task each (strictly ascending).
+# I2 derives the real set from the world size.
+region_ids = [0]
+
 [foundation]
 economy_ledger = true
 minimessage = true

@@ -13,6 +13,7 @@ pub const DEFAULT_RULES_TOML: &str = include_str!("../../../data/horizon_world_r
 #[serde(deny_unknown_fields)]
 pub struct WorldRules {
     pub meta: Meta,
+    pub server: ServerSettings,
     pub foundation: Foundation,
     pub phase1: Phase1,
     pub phase2: Phase2,
@@ -33,6 +34,92 @@ pub struct Meta {
     pub minecraft_version: String,
     pub protocol: u32,
     pub datapack_pack_format: u32,
+}
+
+/// Server-only settings (`[server]` in `data/horizon_world_rules.toml`).
+///
+/// ADR-0001 §7 keeps one config source in I0: this table lives in the same file
+/// as the world rules, is parsed with `deny_unknown_fields` like every other
+/// table, and is required — a config without it is a startup error naming the
+/// file and the field.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServerSettings {
+    /// Bind address, an IP literal such as `127.0.0.1` (never a hostname, so
+    /// resolution never depends on the host's resolver).
+    pub bind: String,
+    /// TCP port. `0` asks the OS for an ephemeral port (tests, CI).
+    pub port: u16,
+    /// Tokio worker threads. `0` means `available_parallelism()` clamped to
+    /// `>= 1`; the server binary resolves it, this type only validates it.
+    pub worker_threads: usize,
+    /// Upper bound on the graceful drain after the first SIGTERM/SIGINT.
+    pub shutdown_drain_secs: u64,
+    /// Concurrent accepted connections. Further accepts are refused until one
+    /// closes, which bounds per-connection memory.
+    pub max_connections: u32,
+    /// Server-list description as plain text; the server escapes it into a chat
+    /// component when it builds the status JSON.
+    pub motd: String,
+    /// Advertised player slots in the status response.
+    pub max_players: u32,
+    /// Region ids owned by this process, one actor task each. Strictly
+    /// ascending and unique. Empty is the legal N = 0 scheduler set; I2 derives
+    /// the real set from the world size.
+    pub region_ids: Vec<u32>,
+}
+
+impl ServerSettings {
+    /// Strict validation. Errors name the failing `server.*` field.
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        if self.bind.parse::<std::net::IpAddr>().is_err() {
+            return Err(ConfigError::Invalid(format!(
+                "server.bind {:?} is not an IP literal",
+                self.bind
+            )));
+        }
+        if self.worker_threads > 256 {
+            return Err(ConfigError::Invalid(
+                "server.worker_threads must be 0 (auto) or 1..=256".into(),
+            ));
+        }
+        if !(1..=600).contains(&self.shutdown_drain_secs) {
+            return Err(ConfigError::Invalid(
+                "server.shutdown_drain_secs must be in 1..=600".into(),
+            ));
+        }
+        if !(1..=4096).contains(&self.max_connections) {
+            return Err(ConfigError::Invalid(
+                "server.max_connections must be in 1..=4096".into(),
+            ));
+        }
+        if self.motd.is_empty() || self.motd.len() > 256 {
+            return Err(ConfigError::Invalid(
+                "server.motd must be 1..=256 bytes".into(),
+            ));
+        }
+        if !(1..=10_000).contains(&self.max_players) {
+            return Err(ConfigError::Invalid(
+                "server.max_players must be in 1..=10000".into(),
+            ));
+        }
+        if self.region_ids.len() > 1024 {
+            return Err(ConfigError::Invalid(
+                "server.region_ids must hold at most 1024 ids".into(),
+            ));
+        }
+        if let Some(id) = self.region_ids.iter().find(|id| **id > 1_000_000) {
+            return Err(ConfigError::Invalid(format!(
+                "server.region_ids id {id} is out of range (<= 1000000)"
+            )));
+        }
+        if self.region_ids.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Err(ConfigError::Invalid(
+                "server.region_ids must be strictly ascending and unique".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -538,6 +625,7 @@ impl WorldRules {
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
+        self.server.validate()?;
         if self.meta.protocol != 763 {
             return Err(ConfigError::Invalid(
                 "meta.protocol must be 763 (1.20.1)".into(),

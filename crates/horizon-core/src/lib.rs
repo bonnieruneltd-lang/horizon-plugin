@@ -4,6 +4,7 @@
 pub mod config;
 pub mod pos;
 pub mod region;
+pub mod wire;
 
 pub use config::WorldRules;
 pub use pos::{BlockPos, Direction};
