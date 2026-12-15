@@ -279,6 +279,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "horizon-ui"
+version = "0.1.0"
+dependencies = [
+ "horizon-automation",
+ "horizon-blockentity",
+ "horizon-core",
+ "horizon-customitems",
+ "horizon-nbt",
+ "horizon-ops",
+ "horizon-text",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "horizon-voice"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,312 @@
+//! Click matrix: normal, shift, double, stale window, stale state, full
+//! inventory, locked container and desync resync — with an item-conservation
+//! assertion on every accepted click.
+
+mod common;
+
+use common::*;
+use horizon_blockentity::ItemStack;
+use horizon_ui::{
+    mode, ClickOutcome, ClickWindow, RejectReason, SlotStack, WindowSession, OUTSIDE_SLOT,
+};
+
+fn session(window_id: i32, state_id: i32) -> WindowSession {
+    WindowSession {
+        window_id,
+        state_id,
+    }
+}
+
+fn click(slot: i16, button: i8, mode_id: i32, carried: Option<ItemStack>) -> ClickWindow {
+    ClickWindow::new(
+        1,
+        4,
+        slot,
+        button,
+        mode_id,
+        carried.map(|stack| SlotStack {
+            name: stack.id,
+            item_id: 1,
+            count: stack.count,
+            nbt: None,
+        }),
+    )
+}
+
+/// Resolves, applies and proves the total item count is unchanged.
+fn apply_conserving(
+    view: &mut TestView,
+    click: &ClickWindow,
+    session: &WindowSession,
+    carried_before: Option<&ItemStack>,
+) -> Option<ItemStack> {
+    let before = view.total() + carried_before.map_or(0, |s| u32::from(s.count));
+    let outcome = click.resolve(view, session);
+    let carried_after = view.apply(&outcome);
+    let after = view.total() + carried_after.as_ref().map_or(0, |s| u32::from(s.count));
+    assert_eq!(before, after, "click must conserve items: {outcome:?}");
+    carried_after
+}
+
+fn rejected(view: &TestView, click: &ClickWindow, session: &WindowSession) -> RejectReason {
+    let snapshot = view.slots.clone();
+    match click.resolve(view, session) {
+        ClickOutcome::Rejected(reason) => {
+            assert_eq!(view.slots, snapshot, "a rejected click must not mutate");
+            reason
+        }
+        other => panic!("expected Rejected, got {other:?}"),
+    }
+}
+
+#[test]
+fn normal_left_click_picks_up_and_places() {
+    let session = session(1, 4);
+    let mut view = TestView::new(vec![Some(stack(0, "minecraft:stone", 10)), None]);
+
+    let carried = apply_conserving(&mut view, &click(0, 0, mode::NORMAL, None), &session, None);
+    assert_eq!(carried.as_ref().map(|s| s.count), Some(10));
+    assert_eq!(view.total(), 0);
+
+    let carried_stack = stack(0, "minecraft:stone", 10);
+    let carried = apply_conserving(
+        &mut view,
+        &click(1, 0, mode::NORMAL, Some(carried_stack.clone())),
+        &session,
+        Some(&carried_stack),
+    );
+    assert!(carried.is_none());
+    assert_eq!(view.slots[1].as_ref().map(|s| s.count), Some(10));
+}
+
+#[test]
+fn left_click_merges_up_to_a_full_stack_and_keeps_the_remainder() {
+    let session = session(1, 4);
+    let mut view = TestView::new(vec![Some(stack(0, "minecraft:stone", 60))]);
+    let hand = stack(0, "minecraft:stone", 10);
+    let carried = apply_conserving(
+        &mut view,
+        &click(0, 0, mode::NORMAL, Some(hand.clone())),
+        &session,
+        Some(&hand),
+    );
+    assert_eq!(view.slots[0].as_ref().map(|s| s.count), Some(64));
+    assert_eq!(carried.as_ref().map(|s| s.count), Some(6));
+}
+
+#[test]
+fn same_id_different_nbt_is_not_the_same_item() {
+    let session = session(1, 4);
+    let mut view = TestView::new(vec![Some(
+        stack(0, "minecraft:diamond_sword", 1).with_damage(3),
+    )]);
+    let hand = stack(0, "minecraft:diamond_sword", 1);
+    // Different NBT means swap, not merge.
+    let carried = apply_conserving(
+        &mut view,
+        &click(0, 0, mode::NORMAL, Some(hand.clone())),
+        &session,
+        Some(&hand),
+    );
+    assert_eq!(view.slots[0].as_ref().map(|s| s.damage()), Some(0));
+    assert_eq!(carried.as_ref().map(|s| s.damage()), Some(3));
+}
+
+#[test]
+fn right_click_takes_half_and_places_one() {
+    let session = session(1, 4);
+    let mut view = TestView::new(vec![Some(stack(0, "minecraft:stone", 7)), None]);
+    let carried = apply_conserving(&mut view, &click(0, 1, mode::NORMAL, None), &session, None);
+    assert_eq!(carried.as_ref().map(|s| s.count), Some(4));
+    assert_eq!(view.slots[0].as_ref().map(|s| s.count), Some(3));
+
+    let carried = apply_conserving(
+        &mut view,
+        &click(1, 1, mode::NORMAL, carried.clone()),
+        &session,
+        carried.as_ref(),
+    );
+    assert_eq!(view.slots[1].as_ref().map(|s| s.count), Some(1));
+    assert_eq!(carried.as_ref().map(|s| s.count), Some(3));
+}
+
+#[test]
+fn shift_click_moves_within_the_view_conserving_items() {
+    let session = session(1, 4);
+    let mut view = TestView::new(vec![Some(stack(0, "minecraft:stone", 16)), None]);
+    let carried = apply_conserving(&mut view, &click(0, 0, mode::SHIFT, None), &session, None);
+    assert!(carried.is_none());
+    assert!(view.slots[0].is_none());
+    assert_eq!(view.slots[1].as_ref().map(|s| s.count), Some(16));
+
+    // A compatible stack is preferred over an empty slot.
+    let mut view = TestView::new(vec![
+        Some(stack(0, "minecraft:stone", 16)),
+        Some(stack(1, "minecraft:stone", 60)),
+        None,
+    ]);
+    apply_conserving(&mut view, &click(0, 0, mode::SHIFT, None), &session, None);
+    assert_eq!(view.slots[0].as_ref().map(|s| s.count), Some(12));
+    assert_eq!(view.slots[1].as_ref().map(|s| s.count), Some(64));
+    assert!(view.slots[2].is_none());
+}
+
+#[test]
+fn shift_click_into_full_inventory_is_rejected() {
+    let session = session(1, 4);
+    let view = TestView::new(vec![
+        Some(stack(0, "minecraft:stone", 16)),
+        Some(stack(1, "minecraft:dirt", 1)),
+        Some(stack(2, "minecraft:dirt", 1)),
+    ]);
+    assert_eq!(
+        rejected(&view, &click(0, 0, mode::SHIFT, None), &session),
+        RejectReason::NoSpace
+    );
+}
+
+#[test]
+fn double_click_gathers_matching_stacks_into_the_cursor() {
+    let session = session(1, 4);
+    let mut view = TestView::new(vec![
+        Some(stack(0, "minecraft:stone", 10)),
+        Some(stack(1, "minecraft:stone", 20)),
+        Some(stack(2, "minecraft:dirt", 5)),
+    ]);
+    let carried = apply_conserving(&mut view, &click(0, 0, mode::DOUBLE, None), &session, None);
+    assert_eq!(carried.as_ref().map(|s| s.count), Some(30));
+    assert!(view.slots[0].is_none());
+    assert!(view.slots[1].is_none());
+    assert_eq!(view.slots[2].as_ref().map(|s| s.count), Some(5));
+}
+
+#[test]
+fn double_click_respects_the_stack_limit() {
+    let session = session(1, 4);
+    let mut view = TestView::new(vec![
+        Some(stack(0, "minecraft:stone", 50)),
+        Some(stack(1, "minecraft:stone", 50)),
+    ]);
+    let carried = apply_conserving(&mut view, &click(0, 0, mode::DOUBLE, None), &session, None);
+    assert_eq!(carried.as_ref().map(|s| s.count), Some(64));
+    assert_eq!(view.total(), 36);
+}
+
+#[test]
+fn stale_window_id_closes_and_never_moves_an_item() {
+    let current = session(2, 4);
+    let view = TestView::new(vec![Some(stack(0, "minecraft:stone", 10))]);
+    let snapshot = view.slots.clone();
+    assert_eq!(
+        click(0, 0, mode::NORMAL, None).resolve(&view, &current),
+        ClickOutcome::Closed
+    );
+    assert_eq!(view.slots, snapshot);
+}
+
+#[test]
+fn stale_state_id_resyncs_then_applies() {
+    let current = session(1, 9);
+    let mut view = TestView::new(vec![Some(stack(0, "minecraft:stone", 10))]);
+    let stale = click(0, 0, mode::NORMAL, None);
+    assert_eq!(
+        stale.resolve(&view, &current),
+        ClickOutcome::Resync { new_state_id: 9 }
+    );
+    assert_eq!(view.total(), 10);
+
+    // The client retries with the server's state id and the click applies.
+    let retry = ClickWindow::new(1, current.state_id, 0, 0, mode::NORMAL, None);
+    let carried = apply_conserving(&mut view, &retry, &current, None);
+    assert_eq!(carried.as_ref().map(|s| s.count), Some(10));
+    assert_eq!(view.total(), 0);
+}
+
+#[test]
+fn locked_container_rejects_every_mode() {
+    let session = session(1, 4);
+    let mut view = TestView::new(vec![Some(stack(0, "minecraft:stone", 10)), None]);
+    view.locked = true;
+    for mode_id in [mode::NORMAL, mode::SHIFT, mode::DOUBLE] {
+        assert_eq!(
+            rejected(&view, &click(0, 0, mode_id, None), &session),
+            RejectReason::ContainerLocked
+        );
+    }
+}
+
+#[test]
+fn out_of_bounds_and_outside_clicks_are_rejected() {
+    let session = session(1, 4);
+    let view = TestView::new(vec![Some(stack(0, "minecraft:stone", 10))]);
+    assert_eq!(
+        rejected(&view, &click(9, 0, mode::NORMAL, None), &session),
+        RejectReason::SlotOutOfBounds
+    );
+    assert_eq!(
+        rejected(&view, &click(OUTSIDE_SLOT, 0, mode::NORMAL, None), &session),
+        RejectReason::OutsideWindow
+    );
+}
+
+#[test]
+fn unsupported_modes_and_buttons_are_rejected() {
+    let session = session(1, 4);
+    let view = TestView::new(vec![Some(stack(0, "minecraft:stone", 10))]);
+    assert_eq!(
+        rejected(&view, &click(0, 0, mode::NUMBER_KEY, None), &session),
+        RejectReason::UnsupportedMode(mode::NUMBER_KEY)
+    );
+    assert_eq!(
+        rejected(&view, &click(0, 7, mode::NORMAL, None), &session),
+        RejectReason::UnsupportedButton(7)
+    );
+}
+
+#[test]
+fn a_slot_that_refuses_the_item_is_rejected() {
+    let session = session(1, 4);
+    let mut view = TestView::new(vec![None]);
+    view.deny = vec![0];
+    let hand = stack(0, "minecraft:stone", 1);
+    assert_eq!(
+        rejected(&view, &click(0, 0, mode::NORMAL, Some(hand)), &session),
+        RejectReason::NotAccepted
+    );
+}
+
+#[test]
+fn an_impossible_cursor_stack_is_rejected() {
+    let session = session(1, 4);
+    let view = TestView::new(vec![None]);
+    let mut click = click(0, 0, mode::NORMAL, None);
+    click.carried = Some(SlotStack {
+        name: "minecraft:stone".to_string(),
+        item_id: 1,
+        count: 65,
+        nbt: None,
+    });
+    assert_eq!(
+        rejected(&view, &click, &session),
+        RejectReason::InvalidCount
+    );
+
+    click.carried = Some(SlotStack {
+        name: String::new(),
+        item_id: 0,
+        count: 1,
+        nbt: None,
+    });
+    assert_eq!(rejected(&view, &click, &session), RejectReason::InvalidItem);
+}
+
+#[test]
+fn resolving_never_mutates_the_backing_view() {
+    let session = session(1, 4);
+    let view = TestView::new(vec![Some(stack(0, "minecraft:stone", 10)), None]);
+    let snapshot = view.slots.clone();
+    for mode_id in [mode::NORMAL, mode::SHIFT, mode::DOUBLE] {
+        let _ = click(0, 0, mode_id, None).resolve(&view, &session);
+        assert_eq!(view.slots, snapshot);
+    }
+}
