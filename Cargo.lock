@@ -117,8 +117,10 @@ dependencies = [
  "horizon-progression",
  "horizon-redstone",
  "horizon-region",
+ "horizon-server",
  "horizon-storage",
  "horizon-text",
+ "horizon-ui",
  "horizon-voice",
  "serde_json",
  "tempfile",
@@ -269,6 +271,7 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "horizon-core",
+ "horizon-nbt",
  "horizon-region",
  "horizon-text",
  "horizon-ui",

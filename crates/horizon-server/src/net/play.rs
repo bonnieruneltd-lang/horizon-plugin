@@ -1,7 +1,7 @@
 //! Play state (I1): keep-alive and disconnect.
 //!
-//! I1 enters play on `Login Acknowledged` and then carries exactly two packets
-//! in each direction:
+//! I1 carries exactly two packets in each direction after the login state
+//! machine hands the connection over:
 //!
 //! ```text
 //! clientbound Keep Alive     VarInt(id) || Long(keep_alive_id)
