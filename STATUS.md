@@ -16,7 +16,7 @@ All specified phases and features are implemented and merged to `main`:
 | Datapacks | #10 | `horizon-datapack` | 23 tests; folder/deflated zip; functions/tags/macros; loot; advancements; worldgen; four pack shapes. |
 
 Current `main` gate: `cargo fmt --check`, `cargo clippy --workspace
---all-targets -- -D warnings`, and `cargo test --workspace` (518 tests).
+--all-targets -- -D warnings`, and `cargo test --workspace` (552 tests).
 
 ## Server integration (in progress)
 
@@ -27,8 +27,9 @@ being wired on top of them. Merged so far (review records in `docs/reviews/`):
 | --- | --- | --- |
 | I0 | `horizon-server` binary: strict anchored config, tokio runtime, one region actor per `RegionId`, SIGTERM drain + forced second-signal exit, status ping with JSON and ping/pong echo | `docs/reviews/2026-12-15-i0-server-skeleton.md` |
 | I1 | Login for protocol 763 (no Login Acknowledged — that is 764), offline UUID, zlib compression bounded before allocation, keep-alive with timeout disconnect, fuzz corpus | `docs/reviews/2026-12-15-i1-login-play.md` |
+| I2a | Block registry, paletted 16³ sections (single/indirect/direct), heightmaps, light and the 0x24 Chunk Data payload with pinned goldens — socket-free | `docs/reviews/2026-12-15-i2a-world-codec.md` |
 
-Not yet: world/chunk streaming (I2), inventory/containers/saves (I3), commands
+Not yet: join and chunk streaming (I2b), inventory/containers/saves (I3), commands
 (I4), feature adapters (I5), server-side UI wiring (I6), ops/worldgen (I7),
 automation/voice (I8), datapack execution (I9), soak/rollout (I10). A vanilla
 client can status-ping and log in; it cannot join a world yet. **No feature flag

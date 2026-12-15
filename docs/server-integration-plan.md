@@ -12,9 +12,10 @@ not pretend a library milestone is an end-to-end server.
 ## Baseline
 
 All roadmap engines are merged and green, and the server integration layer has
-started: I0 (skeleton, config, region set, graceful shutdown, status ping) and
-I1 (login/play state machine, compression, keep-alive, fuzz corpus) are merged,
-so `cargo test --workspace` passes 518 tests with clippy/fmt clean and the
+started: I0 (skeleton, config, region set, graceful shutdown, status ping), I1
+(login/play state machine, compression, keep-alive, fuzz corpus) and I2a (block
+registry, paletted sections, chunk data payload, no streaming yet) are merged,
+so `cargo test --workspace` passes 552 tests with clippy/fmt clean and the
 `horizon-server` binary serves a real 1.20.1 login. The engines still operate on
 explicit worlds/traits and need live adapters for chunks, players, commands and
 packets; § Milestone status records exactly what is proven and what is not.
@@ -135,7 +136,7 @@ on `main`; nothing here enables a feature flag.
 | --- | --- | --- | --- |
 | I0 skeleton, config, region set, shutdown, status ping | **merged** (`7f4f71d`) | `docs/reviews/2026-12-15-i0-server-skeleton.md`: ADR-0001 I0 proof list, independent spec client, invalid-config matrix, double SIGTERM | — |
 | I1 login/play, compression, keep-alive, fuzz | **merged** (`ccb4169`) | `docs/reviews/2026-12-15-i1-login-play.md`: real-socket login with offline UUID, 2 GiB compression bomb refused, timeout disconnect, 256-case seeded fuzz via the independent probe | play accepts keep-alive only; no world |
-| I2 world model + chunk codec | **in progress** | — | chunks, join, streaming |
+| I2 world model + chunk codec (I2a) | **merged** (`8049ba8`) | `docs/reviews/2026-12-15-i2a-world-codec.md`: paletted container in all three modes, chunk payload goldens, byte-stable reload, hostile input refused | block/biome ids are Horizon ids, not vanilla's yet; join + streaming (I2b) |
 | I3 inventory/containers/saves | not started | — | needs I2 |
 | I4 commands/permissions | not started | — | needs I2 |
 | I5 feature adapters | not started | — | needs I2–I4 |
