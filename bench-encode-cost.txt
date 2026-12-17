@@ -1,0 +1,151 @@
+# Horizon region-column encode/decode measurement
+# workload   : encode-cost (horizon-bench/src/bin/encode_cost.rs)
+# command    : cargo run -p horizon-bench --bin encode_cost
+# release cmd: cargo run --release -p horizon-bench --bin encode_cost
+# runs       : 5 samples per operation/size/profile; all samples retained
+# generated  : 2026-12-17T03:46:51Z
+# source     : eb779d84a1910af986c234f780bd8ce71d29f816; product code unchanged
+# machine    : Intel Xeon Platinum 8581C @ 2.30GHz; 4 cores/vCPUs available
+# ram        : 8.0 GiB container limit
+# os         : Ubuntu 24.04.4 LTS, Linux 6.18.68 x86_64
+# toolchain  : rustc 1.100.1 (20ddd0171 2026-11-25), cargo 1.100.1 (3acc79c0c 2026-11-05)
+# target     : x86_64-unknown-linux-gnu
+# profiles   : debug = cargo run dev profile (unoptimized); release = cargo run --release
+# method     : five direct encode_columns/decode_columns samples; fixture construction excluded
+#              from timing; no samples discarded. Encoded bytes include 12-byte region
+#              header, 20-byte per-column record, and 11,778-byte chunk packet per column.
+#              Time columns report median, min, max, and max-min spread, in milliseconds
+#              unless noted. Per-column cost is the median divided by column count.
+# scope      : in-process synthetic repetitions of the deterministic 24-section fixture;
+#              no server tick, network, compression, or worldgen.
+
+## Encoded bytes
+
+| Columns | Region bytes | Bytes/column (derived) |
+|---:|---:|---:|
+| 1 | 11,810 | 11,810 (includes 12-byte region header) |
+| 8 | 94,396 | 11,799.5 (shared 12-byte header) |
+| 64 | 755,084 | 11,798.2 (shared 12-byte header) |
+| 256 | 3,020,300 | 11,798.0 (shared 12-byte header) |
+
+One stored column comprises a 11,778-byte chunk packet plus its 20-byte store
+record; the region header adds 12 bytes once. For N columns, region bytes are
+12 + N × 11,798.
+
+## Debug/dev profile — diagnostic only, not the performance baseline
+
+| Columns | Bytes | Encode median | min | max | spread | Encode / column | Decode median | min | max | spread | Decode / column |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 11,810 | 20.380 ms | 19.914 | 21.848 | 1.934 | 20.380 ms | 2.753 ms | 2.615 | 2.850 | 0.235 | 2.753 ms |
+| 8 | 94,396 | 165.944 ms | 163.857 | 170.678 | 6.821 | 20.743 ms | 22.280 ms | 21.613 | 28.677 | 7.063 | 2.785 ms |
+| 64 | 755,084 | 1,318.535 ms | 1,285.604 | 1,360.205 | 74.601 | 20.602 ms | 177.378 ms | 171.402 | 184.921 | 13.519 | 2.772 ms |
+| 256 | 3,020,300 | 5,360.005 ms | 5,134.318 | 5,735.194 | 600.876 | 20.938 ms | 796.054 ms | 708.863 | 863.687 | 154.824 | 3.110 ms |
+
+## Release profile — protocol-compliant measurement baseline
+
+| Columns | Bytes | Encode median | min | max | spread | Encode / column | Decode median | min | max | spread | Decode / column |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 11,810 | 1.017 ms | 0.982 | 1.167 | 0.185 | 1.017 ms | 0.276 ms | 0.262 | 0.338 | 0.076 | 0.276 ms |
+| 8 | 94,396 | 9.077 ms | 8.213 | 10.643 | 2.430 | 1.135 ms | 2.141 ms | 2.017 | 4.268 | 2.250 | 0.268 ms |
+| 64 | 755,084 | 76.319 ms | 70.854 | 80.290 | 9.436 | 1.192 ms | 22.139 ms | 21.477 | 24.177 | 2.700 | 0.346 ms |
+| 256 | 3,020,300 | 298.403 ms | 282.609 | 318.398 | 35.789 | 1.166 ms | 96.018 ms | 89.771 | 547.926 | 458.155 | 0.375 ms |
+
+All samples are included. The 256-column release decode max (547.926 ms) is
+retained; it causes the visibly wide spread and is not silently discarded.
+
+## Surrounding save path — 64 columns, 755,084 encoded bytes
+
+| Profile | encode_columns median | atomic_write median | read_exact_file + decode_columns median |
+|---|---:|---:|---:|
+| debug/dev (unoptimized) | 1,318.535 ms | 0.432 ms (min 0.407, max 0.508, spread 0.101) | 166.225 ms (min 165.457, max 166.617, spread 1.160) |
+| release | 76.319 ms | 0.400 ms (min 0.294, max 0.487, spread 0.193) | 15.650 ms (min 13.854, max 18.032, spread 4.179) |
+
+Each component has five sequential samples. `atomic_write` is the real
+temp-write + fsync + rename path from `horizon_persistence`; load combines a
+whole-file read and decode. These operations were measured against the
+container's temporary filesystem, not a specified production disk.
+
+## Stage diagnosis — 64-column case
+
+Each stage had five samples. The numerator is an isolated repeat of the stage
+across 64 fixture columns; its percentage is relative to the paired median of
+the full `encode_columns` / `decode_columns` call. These are diagnostic
+overlapping microbenchmarks, not an additive profiler breakdown.
+
+| Profile | Full encode median | `encode_chunk_data` ×64 | Chunk encode share | `ChunkSection::write` ×64×24 | Block `palette::encode` ×64×24 | `non_air` scan ×64×24 | Full decode median | `decode_chunk_data` ×64 | Chunk decode share |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| debug/dev | 1,333.608 ms | 1,352.245 ms | 101.40%* | 1,230.373 ms / 92.26% | 1,155.659 ms / 86.66% | 42.554 ms / 3.19% | 168.714 ms | 161.657 ms | 95.82%* |
+| release | 74.217 ms | 69.361 ms | 93.46% | 62.686 ms / 84.46% | 59.269 ms / 79.86% | 3.447 ms / 4.64% | 16.529 ms | 13.238 ms | 80.09% |
+
+* The stage/full ratios can exceed 100% because the isolated repeats and the
+  enclosing call have independent wall-clock variation (and do not execute
+  simultaneously). Treat them as evidence that chunk codec work dominates,
+  not as exact attribution. Stage percentages overlap and must not be summed.
+The high section/palette shares, and the much smaller isolated non-air scan,
+make paletted-container work the leading measured cost in this fixture.
+
+## Code-based diagnosis
+
+- `store.rs:329-355`: each map entry calls `encode_chunk_data`, receives a new
+  payload `Vec`, then copies it into a new region output `Vec`; the outer record
+  loop and wrapper are small compared with the measured chunk encoder. The
+  matching decoder at `store.rs:360-406` validates record metadata and invokes
+  `decode_chunk_data` once per entry.
+- `section.rs:95-114`: every section scans all block IDs for `non_air`, then
+  encodes the 4096 block states and allocates a 64-entry repeated-biome vector
+  before encoding biomes. The fixture has 24 sections, 21 of them empty, and
+  this write path does not short-circuit canonical-empty sections.
+- `palette.rs:125-164` and `175-198`: `Auto` invokes palette discovery before
+  selecting the wire representation. `palette.rs:268-278` scans values and
+  performs `HashMap::contains_key` followed by `insert` for new palette values;
+  `palette.rs:282-294` performs another full values pass to map indices and
+  pack longs. This explains the measured block-palette stage's ~80–87% share.
+- Decode is much cheaper than encode in the whole-call tables. The decoder still
+  allocates long/value vectors and validates/unpacks each container
+  (`palette.rs:303-430`), followed by per-record map insertion and validation
+  (`store.rs:377-405`).
+
+## Proposed options only (no product code changed)
+
+1. **Cache the section non-air count and/or track canonical-empty state at
+   mutation time.** Expected: remove repeated 4096-entry recounts and make
+   empty-section emission eligible for a byte-identical fast path; likely the
+   largest opportunity for the many-empty-section fixture. Risk: count/cache
+   invalidation on every block mutation and preserving exact protocol bytes;
+   prove against golden bytes and mutation/decode tests.
+2. **Optimize palette discovery and uniform-container handling.** Use a
+   single-entry HashMap lookup rather than `contains_key` plus `insert`, and
+   handle a uniform section without building a map/index or packing 4096 entries.
+   Expected: directly target the measured dominant palette path. Risk: palette
+   first-seen order and deterministic byte parity; require golden/round-trip and
+   adversarial palette tests.
+3. **Avoid the per-section biome `Vec` for its uniform 64 values.** Emit the
+   existing single-value biome form directly. Expected: small allocation and
+   scan reduction, secondary to block palettes. Risk: exact VarInt/container
+   layout and validation parity.
+4. **Encode into a caller-owned destination or reuse scratch buffers; reserve
+   region output capacity.** Expected: reduce per-column payload allocations,
+   copies and outer Vec growth; measured stage evidence says this is secondary
+   to section work. Risk: API/ownership changes and preserving bounded
+   allocation/error behavior for untrusted layouts and large regions.
+5. **Decode palette longs directly into the output values.** Expected: reduce
+   intermediate allocations/copies in `read_longs` + `unpack`, chiefly on load.
+   Risk: tricky malformed-input checks and byte/layout parity; retain every
+   existing hostile-payload rejection test.
+
+## Measurement verdict and remaining gaps
+
+The release run meets the optimizer's measurement-baseline protocol: release
+profile, five unfiltered samples at each size, median/min/max/spread, target,
+toolchain and machine recorded. This is a new absolute baseline, not a
+before/after speedup claim. Debug/dev values are diagnostics only; an
+unoptimized `cargo run` is not the release baseline (and is not itself a
+`cargo test` execution). There is no stated numerical latency threshold to
+judge against; this records evidence rather than a pass/fail performance target.
+No product code or wire format was changed.
+
+Not measured: a live `ChunkStore` owner snapshot and `SaveTimer` end-to-end save,
+real-world column occupancy/distributions, multithread contention, cold/warm
+cache behavior, production storage hardware, flamegraph/hardware counters,
+individual decode sub-stages, network framing/compression/client costs, or a
+before/after fix comparison. No proposed optimization was implemented.
