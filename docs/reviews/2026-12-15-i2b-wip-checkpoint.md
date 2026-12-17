@@ -1,8 +1,11 @@
-# WIP checkpoint — I2b join + streaming (NOT mergeable)
+# WIP checkpoint — I2b join + streaming (closed; merged as the I2b milestone)
 
 - Owner: server integrator (integrator2) + bug tester (probe suite)
 - Branch: `wip/i2b-join-streaming`, forked from `main` at `fc322f2`
-- Status: **work in progress, two open S2 wire bugs, do not merge to `main`**
+- Status: **closed by the lead developer**. The three open items below were
+  resolved on the branch and merged: see `2026-12-16-i2b-join-streaming.md` for
+  the review record, the verified gate (590 passed / 0 failed) and the gaps
+  carried forward. This file is kept as the pause record, not as current state.
 
 This branch exists so a paused session loses nothing. `main` stays green at
 `fc322f2` (552 tests); this branch is the in-flight I2b work plus the probe's
