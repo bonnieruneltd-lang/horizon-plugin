@@ -44,6 +44,7 @@
 //! (`tests/binary_login.rs`).
 
 use crate::config::ServerConfig;
+use crate::inventory::{self, ItemRegistry, OpenContainer, PlayerInventory};
 use crate::logging;
 use crate::net::compression;
 use crate::net::disconnect;
@@ -58,8 +59,9 @@ use crate::net::status::{self, StatusError, StatusInfo, StatusOutcome};
 use crate::net::uuid::format_uuid;
 use crate::world::store::{ChunkStore, ChunkStoreError};
 use crate::world::{fixture, palette::PalettePolicy, vanilla, WorldError};
-use horizon_core::wire::WireError;
-use horizon_ui::{clientbound, serverbound};
+use horizon_core::wire::{VarInt, WireError};
+use horizon_core::BlockPos;
+use horizon_ui::{clientbound, serverbound, ClickOutcome, ClickWindow, ContainerPacket};
 use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
@@ -277,6 +279,10 @@ pub enum ConnectionError {
     World(#[from] WorldError),
     #[error("chunk store failed: {0}")]
     ChunkStore(#[from] ChunkStoreError),
+    #[error("container handling failed: {0}")]
+    Container(String),
+    #[error("outbound queue refused a container packet: {0}")]
+    Outbound(#[from] OutboundError),
     #[error("chunk column {x}/{z} is not present in region {region}")]
     MissingChunkColumn {
         region: horizon_core::RegionId,
@@ -572,6 +578,11 @@ pub async fn play_session(
     let mut queue = OutboundQueue::with_capacity(context.outbound_depth);
     let mut ingress = ingress;
     let mut ingress_open = ingress.is_some();
+    // Player state is owned by this connection task; no other connection can
+    // observe or mutate it.
+    let mut inventory = PlayerInventory::empty();
+    let mut open_container: Option<OpenContainer> = None;
+    let mut next_window_id = 1i32;
 
     // I2b handshake: enqueue the whole bootstrap, then drain. The socket write
     // order is the queue order, and the same path carries every later update.
@@ -647,6 +658,168 @@ pub async fn play_session(
             }
             Wake::IngressClosed => ingress_open = false,
             Wake::Frame(Ok(payload)) => {
+                let (packet, id_len) = match VarInt::read_from(&payload) {
+                    Ok((packet, used)) => (packet.value(), used),
+                    Err(error) => {
+                        let reason = format!("Protocol error: {error}");
+                        send_play_disconnect(stream, ids.disconnect, &reason, compression).await;
+                        return Ok(SessionEnd::Protocol { reason });
+                    }
+                };
+                if packet == serverbound::USE_ITEM_ON {
+                    match decode_use_item_on(&payload[id_len..]) {
+                        Ok(position) => {
+                            if let Some(container) =
+                                open_container_at(context, position, &inventory, next_window_id, 0)?
+                            {
+                                next_window_id = if next_window_id >= 100 {
+                                    1
+                                } else {
+                                    next_window_id + 1
+                                };
+                                let open = container.title_packet();
+                                queue.push(Outbound::new(ClientboundId(open.id), open.body))?;
+                                let contents = container.contents_packet();
+                                queue.push(Outbound::new(
+                                    ClientboundId(contents.id),
+                                    contents.body,
+                                ))?;
+                                open_container = Some(container);
+                            }
+                        }
+                        Err(error) => {
+                            let reason = format!("Malformed Use Item On: {error}");
+                            send_play_disconnect(stream, ids.disconnect, &reason, compression)
+                                .await;
+                            return Ok(SessionEnd::Protocol { reason });
+                        }
+                    }
+                    continue;
+                }
+                if packet == serverbound::CLICK_CONTAINER {
+                    let click = match ClickWindow::decode_payload(&payload[id_len..], &ItemRegistry)
+                    {
+                        Ok(click) => click,
+                        Err(error) => {
+                            let reason = format!("Malformed Click Container: {error}");
+                            send_play_disconnect(stream, ids.disconnect, &reason, compression)
+                                .await;
+                            return Ok(SessionEnd::Protocol { reason });
+                        }
+                    };
+                    let mut close_window = false;
+                    if let Some(window) = open_container.as_mut() {
+                        let mut candidate_window = window.clone();
+                        let mut candidate_inventory = inventory.clone();
+                        let result = candidate_window.click(&click, &mut candidate_inventory);
+                        match result {
+                            Ok(update) => {
+                                let outcome = update.outcome;
+                                if let ClickOutcome::Rejected(reason) = &outcome {
+                                    logging::info(&format!("container click rejected: {reason:?}"));
+                                }
+                                if update.container_changed {
+                                    let expected = window.persisted_data.clone();
+                                    let entity =
+                                        inventory::to_chunk_entity(&candidate_window.entity)
+                                            .map_err(ConnectionError::Container)?;
+                                    match context.world.set_block_entity(
+                                        candidate_window.region,
+                                        candidate_window.chunk,
+                                        expected,
+                                        entity,
+                                    ) {
+                                        Ok(()) => {
+                                            candidate_window.persisted_data =
+                                                candidate_window.entity.to_nbt().tag;
+                                        }
+                                        Err(ChunkStoreError::EntityConflict) => {
+                                            let next_state_id =
+                                                window.session.state_id.saturating_add(1);
+                                            let mut refreshed = open_container_at(
+                                                context,
+                                                window.position(),
+                                                &inventory,
+                                                window.session.window_id,
+                                                next_state_id,
+                                            )?
+                                            .ok_or_else(|| {
+                                                ConnectionError::Container(
+                                                    "container disappeared during click".into(),
+                                                )
+                                            })?;
+                                            refreshed.cursor = window.cursor.clone();
+                                            let resync = ClickOutcome::Resync {
+                                                new_state_id: next_state_id,
+                                            };
+                                            let refresh_update = refreshed
+                                                .menu
+                                                .apply_click(
+                                                    &resync,
+                                                    &ItemRegistry,
+                                                    refreshed.cursor.as_ref(),
+                                                )
+                                                .map_err(|error| {
+                                                    ConnectionError::Container(error.to_string())
+                                                })?;
+                                            refreshed.menu = refresh_update.window;
+                                            refreshed.session.state_id = next_state_id;
+                                            *window = refreshed;
+                                            queue_container_packets(
+                                                &mut queue,
+                                                refresh_update.packets,
+                                            )?;
+                                            continue;
+                                        }
+                                        Err(error) => return Err(error.into()),
+                                    }
+                                    *window = candidate_window;
+                                    inventory = candidate_inventory;
+                                } else if matches!(outcome, ClickOutcome::Resync { .. }) {
+                                    *window = candidate_window;
+                                } else if matches!(outcome, ClickOutcome::Closed) {
+                                    close_window = true;
+                                }
+                                if matches!(outcome, ClickOutcome::Rejected(_))
+                                    && !update.packets.is_empty()
+                                {
+                                    return Err(ConnectionError::Container(
+                                        "rejected click produced client-visible updates".into(),
+                                    ));
+                                }
+                                queue_container_packets(&mut queue, update.packets)?;
+                            }
+                            Err(reason) => {
+                                let reason = format!("Container click rejected safely: {reason}");
+                                send_play_disconnect(stream, ids.disconnect, &reason, compression)
+                                    .await;
+                                return Ok(SessionEnd::Protocol { reason });
+                            }
+                        }
+                    }
+                    if close_window {
+                        open_container = None;
+                    }
+                    continue;
+                }
+                if packet == serverbound::CLOSE_CONTAINER {
+                    if payload.len() != id_len + 1 {
+                        let reason =
+                            "Malformed Close Container: expected one window id byte".to_string();
+                        send_play_disconnect(stream, ids.disconnect, &reason, compression).await;
+                        return Ok(SessionEnd::Protocol { reason });
+                    }
+                    if open_container
+                        .as_ref()
+                        .is_some_and(|window| payload[id_len] == window.session.window_id as u8)
+                    {
+                        // Every accepted container mutation has already been
+                        // committed to the region owner; close drops only the
+                        // connection-local snapshot.
+                        open_container = None;
+                    }
+                    continue;
+                }
                 match play::decode_serverbound(
                     ids.keep_alive_response,
                     ids.confirm_teleportation,
@@ -708,6 +881,104 @@ pub async fn play_session(
             }
         }
     }
+}
+
+fn decode_use_item_on(body: &[u8]) -> Result<BlockPos, String> {
+    let (hand, hand_len) = VarInt::read_from(body).map_err(|error| error.to_string())?;
+    if !(0..=1).contains(&hand.value()) {
+        return Err(format!("invalid hand {}", hand.value()));
+    }
+    let pos_end = hand_len
+        .checked_add(8)
+        .ok_or_else(|| "position length overflow".to_string())?;
+    let pos_bytes = body
+        .get(hand_len..pos_end)
+        .ok_or_else(|| "truncated block position".to_string())?;
+    let packed = i64::from_be_bytes(
+        pos_bytes
+            .try_into()
+            .map_err(|_| "truncated block position".to_string())?,
+    );
+    let x = (packed >> 38) as i32;
+    let y_raw = (packed & 0x0fff) as i32;
+    let y = if y_raw & 0x0800 != 0 {
+        y_raw - 0x1000
+    } else {
+        y_raw
+    };
+    let z = ((packed << 26) >> 38) as i32;
+    let (face, face_len) =
+        VarInt::read_from(&body[pos_end..]).map_err(|error| error.to_string())?;
+    if !(0..=5).contains(&face.value()) {
+        return Err(format!("invalid block face {}", face.value()));
+    }
+    let cursor_start = pos_end + face_len;
+    let fixed_end = cursor_start
+        .checked_add(13)
+        .ok_or_else(|| "cursor length overflow".to_string())?;
+    let fixed = body
+        .get(cursor_start..fixed_end)
+        .ok_or_else(|| "truncated block cursor fields".to_string())?;
+    if fixed[12] > 1 {
+        return Err("inside-block is not a boolean".into());
+    }
+    let sequence_start = fixed_end;
+    let (_, sequence_len) =
+        VarInt::read_from(&body[sequence_start..]).map_err(|error| error.to_string())?;
+    if sequence_start + sequence_len != body.len() {
+        return Err("trailing bytes after Use Item On".into());
+    }
+    Ok(BlockPos::new(x, y, z))
+}
+
+fn open_container_at(
+    context: &ConnectionContext,
+    position: BlockPos,
+    inventory: &PlayerInventory,
+    window_id: i32,
+    state_id: i32,
+) -> Result<Option<OpenContainer>, ConnectionError> {
+    let chunk = (position.x.div_euclid(16), position.z.div_euclid(16));
+    let column = match context
+        .world
+        .get(horizon_core::RegionId(0), chunk.0, chunk.1)
+    {
+        Ok(Some(column)) => column,
+        Ok(None) | Err(ChunkStoreError::MissingRegion(_)) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let Some(raw) = column.block_entities().iter().find(|entity| {
+        entity.x() == position.x.rem_euclid(16) as u8
+            && entity.z() == position.z.rem_euclid(16) as u8
+            && i32::from(entity.y) == position.y
+    }) else {
+        return Ok(None);
+    };
+    let entity = inventory::from_chunk_entity(raw).map_err(ConnectionError::Container)?;
+    if !OpenContainer::can_open(&entity) {
+        return Ok(None);
+    }
+    let mut opened = OpenContainer::new(
+        entity,
+        horizon_core::RegionId(0),
+        inventory,
+        window_id,
+        state_id,
+    )
+    .map_err(ConnectionError::Container)?;
+    opened.persisted_data = raw.data.clone();
+    opened.chunk = chunk;
+    Ok(Some(opened))
+}
+
+fn queue_container_packets(
+    queue: &mut OutboundQueue,
+    packets: Vec<ContainerPacket>,
+) -> Result<(), ConnectionError> {
+    for packet in packets {
+        queue.push(Outbound::new(ClientboundId(packet.id), packet.body))?;
+    }
+    Ok(())
 }
 
 /// The reason a client with the wrong protocol version is shown.

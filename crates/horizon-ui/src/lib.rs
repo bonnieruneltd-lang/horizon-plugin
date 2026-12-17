@@ -39,7 +39,10 @@ pub use item::{
     canonical_nbt, identity_hash, identity_hash_hex, ItemIdentity, ItemIds, ItemNames, SlotStack,
     MAX_STACK,
 };
-pub use menu::{MenuSlot, MenuSlotUpdate, MenuType, MenuUpdate, MenuUpdateError, MenuWindow};
+pub use menu::{
+    ContainerPacket, ContainerUpdate, ContainerWindow, MenuSlot, MenuSlotUpdate, MenuType,
+    MenuUpdate, MenuUpdateError, MenuWindow,
+};
 pub use pack::{
     PackPrompt, PackRepublish, PackResponse, PackResponseStatus, PackSession, PackStatus,
     PackUiError,

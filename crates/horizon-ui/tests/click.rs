@@ -7,7 +7,8 @@ mod common;
 use common::*;
 use horizon_blockentity::ItemStack;
 use horizon_ui::{
-    mode, ClickOutcome, ClickWindow, RejectReason, SlotStack, WindowSession, OUTSIDE_SLOT,
+    mode, ClickOutcome, ClickWindow, ItemNames, PayloadWriter, ProtoError, RejectReason, SlotStack,
+    WindowSession, OUTSIDE_SLOT,
 };
 
 fn session(window_id: i32, state_id: i32) -> WindowSession {
@@ -15,6 +16,52 @@ fn session(window_id: i32, state_id: i32) -> WindowSession {
         window_id,
         state_id,
     }
+}
+
+struct TestNames;
+
+impl ItemNames for TestNames {
+    fn name_of(&self, item_id: i32) -> Option<&str> {
+        (item_id == 1).then_some("minecraft:stone")
+    }
+}
+
+#[test]
+fn click_decoder_consumes_changed_slot_values_without_trusting_them() {
+    let mut writer = PayloadWriter::new();
+    writer.u8(1);
+    writer.var_int(4);
+    writer.i16(2);
+    writer.i8(0);
+    writer.var_int(mode::NORMAL);
+    writer.var_int(1); // one client-predicted changed slot
+    writer.i16(0);
+    writer.slot(1, 17, None);
+    writer.slot(0, 0, None); // empty cursor
+    let decoded = ClickWindow::decode_payload(&writer.into_vec(), &TestNames).unwrap();
+    assert_eq!(decoded.window_id, 1);
+    assert_eq!(decoded.state_id, 4);
+    assert_eq!(decoded.slot, 2);
+    assert_eq!(decoded.mode, mode::NORMAL);
+    assert_eq!(decoded.carried, None);
+
+    // A malformed changed-slot Slot is typed, and cannot be silently skipped.
+    let mut malformed = PayloadWriter::new();
+    malformed.u8(1);
+    malformed.var_int(4);
+    malformed.i16(2);
+    malformed.i8(0);
+    malformed.var_int(mode::NORMAL);
+    malformed.var_int(1);
+    malformed.i16(0);
+    malformed.bool(true);
+    malformed.var_int(1);
+    malformed.i8(17);
+    // No NBT terminator and no cursor slot.
+    assert!(matches!(
+        ClickWindow::decode_payload(&malformed.into_vec(), &TestNames),
+        Err(ProtoError::Truncated)
+    ));
 }
 
 fn click(slot: i16, button: i8, mode_id: i32, carried: Option<ItemStack>) -> ClickWindow {

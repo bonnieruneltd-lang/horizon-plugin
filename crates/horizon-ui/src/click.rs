@@ -159,6 +159,9 @@ impl ClickWindow {
         }
         for _ in 0..changed {
             reader.read_i16()?;
+            // Client-provided changed slots are decoded and bounded for wire
+            // correctness, but never trusted as authoritative state.
+            reader.read_slot(names)?;
         }
         let carried = reader.read_slot(names)?;
         reader.finish()?;
@@ -418,7 +421,11 @@ impl ClickWindow {
             if !view.accepts(target, &destination) {
                 continue;
             }
-            let source_after = remainder(&current, moved);
+            // `remainder` models the carried cursor and therefore stores its
+            // stack at slot 0. Here this is the source slot's partial remainder;
+            // preserve its actual slot so the integrator does not overwrite a
+            // different item at slot 0 while applying the plan.
+            let source_after = remainder_at(&current, moved, index);
             return self.applied(
                 vec![
                     change(index, Some(ItemIdentity::of_stack(&current)), source_after),
@@ -570,6 +577,16 @@ fn remainder(hand: &ItemStack, moved: u8) -> Option<ItemStack> {
         return None;
     }
     let mut out = stack_at(hand, 0);
+    out.count = left;
+    Some(out)
+}
+
+fn remainder_at(stack: &ItemStack, moved: u8, slot: usize) -> Option<ItemStack> {
+    let left = stack.count.saturating_sub(moved);
+    if left == 0 {
+        return None;
+    }
+    let mut out = stack_at(stack, slot);
     out.count = left;
     Some(out)
 }

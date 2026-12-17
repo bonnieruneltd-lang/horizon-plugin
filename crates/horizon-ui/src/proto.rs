@@ -133,6 +133,10 @@ pub mod serverbound {
     pub const CLIENT_STATUS: i32 = 0x07;
     /// Click Container — `0x0B` (Click Container Button is `0x0A`).
     pub const CLICK_CONTAINER: i32 = 0x0B;
+    /// Close Container.
+    pub const CLOSE_CONTAINER: i32 = 0x0D;
+    /// Use Item On (right/left-click a block).
+    pub const USE_ITEM_ON: i32 = 0x37;
     /// Keep Alive — serverbound play `0x12`; the `Long` echo of
     /// [`clientbound::KEEP_ALIVE`].
     pub const KEEP_ALIVE: i32 = 0x12;

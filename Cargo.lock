@@ -283,6 +283,7 @@ name = "horizon-server"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "horizon-blockentity",
  "horizon-core",
  "horizon-nbt",
  "horizon-persistence",

@@ -9,7 +9,7 @@
 use crate::chat::ChatLine;
 use crate::click::ClickOutcome;
 use crate::item::{identity_hash, ItemIdentity, ItemIds};
-use crate::proto::PayloadWriter;
+use crate::proto::{clientbound, PayloadWriter};
 use horizon_blockentity::ItemStack;
 use horizon_nbt::NbtTag;
 use thiserror::Error;
@@ -140,6 +140,117 @@ pub struct MenuWindow {
     pub state_id: i32,
     pub title: ChatLine,
     pub slots: Vec<MenuSlot>,
+}
+
+/// Opaque server-facing wrapper that owns menu encoding and packet ids.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContainerWindow {
+    window: MenuWindow,
+    menu_type: MenuType,
+}
+
+/// One already-encoded play packet. The server only supplies the id and body
+/// to its framing/queue layer; presentation packet ids stay owned here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContainerPacket {
+    pub id: i32,
+    pub body: Vec<u8>,
+}
+
+/// The next authoritative window snapshot and the UI packets to send.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContainerUpdate {
+    pub window: ContainerWindow,
+    pub packets: Vec<ContainerPacket>,
+}
+
+impl ContainerWindow {
+    pub fn new(
+        window_id: i32,
+        state_id: i32,
+        title: ChatLine,
+        menu_type: MenuType,
+        items: &[Option<ItemStack>],
+        ids: &dyn ItemIds,
+    ) -> Result<Self, MenuUpdateError> {
+        for stack in items.iter().flatten() {
+            if ids.id_of(&stack.id).is_none() {
+                return Err(MenuUpdateError::UnknownItem(stack.id.clone()));
+            }
+        }
+        Ok(Self {
+            window: MenuWindow::from_items(window_id, state_id, title, items, |id| {
+                ids.id_of(id).unwrap_or(0)
+            }),
+            menu_type,
+        })
+    }
+
+    pub fn window_id(&self) -> i32 {
+        self.window.window_id
+    }
+
+    pub fn state_id(&self) -> i32 {
+        self.window.state_id
+    }
+
+    pub fn open_packet(&self) -> ContainerPacket {
+        ContainerPacket {
+            id: clientbound::OPEN_SCREEN,
+            body: self.window.encode_open_screen(self.menu_type),
+        }
+    }
+
+    pub fn contents_packet(&self) -> ContainerPacket {
+        ContainerPacket {
+            id: clientbound::SET_CONTAINER_CONTENT,
+            body: self.window.encode_container_content(),
+        }
+    }
+
+    pub fn apply_click(
+        &self,
+        outcome: &ClickOutcome,
+        ids: &dyn ItemIds,
+        cursor: Option<&ItemStack>,
+    ) -> Result<ContainerUpdate, MenuUpdateError> {
+        let update = self.window.apply(outcome, ids, cursor)?;
+        let mut packets = Vec::with_capacity(
+            usize::from(update.content.is_some())
+                + update.slot_updates.len()
+                + usize::from(update.cursor.is_some())
+                + usize::from(update.close),
+        );
+        if let Some(body) = update.content {
+            packets.push(ContainerPacket {
+                id: clientbound::SET_CONTAINER_CONTENT,
+                body,
+            });
+        }
+        packets.extend(update.slot_updates.into_iter().map(|slot| ContainerPacket {
+            id: clientbound::SET_CONTAINER_SLOT,
+            body: slot.payload,
+        }));
+        if let Some(body) = update.cursor {
+            packets.push(ContainerPacket {
+                id: clientbound::SET_CONTAINER_SLOT,
+                body,
+            });
+        }
+        if update.close {
+            packets.push(ContainerPacket {
+                id: clientbound::CLOSE_CONTAINER,
+                body: update.window.encode_close(),
+            });
+        }
+        Ok(ContainerUpdate {
+            window: Self {
+                window: update.window,
+                menu_type: self.menu_type,
+            },
+            packets,
+        })
+    }
 }
 
 impl MenuWindow {
