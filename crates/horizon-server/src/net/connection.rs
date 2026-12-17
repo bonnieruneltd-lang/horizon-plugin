@@ -56,6 +56,7 @@ use crate::net::play::{self, PlayError, ServerboundPlay, MAX_PLAY_FRAME};
 use crate::net::state::{ClientboundId, ConnectionState, ServerboundId};
 use crate::net::status::{self, StatusError, StatusInfo, StatusOutcome};
 use crate::net::uuid::format_uuid;
+use crate::world::store::{ChunkStore, ChunkStoreError};
 use crate::world::{fixture, palette::PalettePolicy, vanilla, WorldError};
 use horizon_core::wire::WireError;
 use horizon_ui::{clientbound, serverbound};
@@ -115,10 +116,20 @@ pub struct ConnectionContext {
     max_players: i32,
     /// Depth of this connection's outbound queue.
     outbound_depth: usize,
+    /// Owned world adapter; production joins always read the persisted store.
+    world: Arc<ChunkStore>,
 }
 
 impl ConnectionContext {
     pub fn from_config(config: &ServerConfig, status: Arc<StatusInfo>) -> Self {
+        Self::from_config_with_world(config, status, Arc::new(ChunkStore::fixture_in_memory()))
+    }
+
+    pub fn from_config_with_world(
+        config: &ServerConfig,
+        status: Arc<StatusInfo>,
+        world: Arc<ChunkStore>,
+    ) -> Self {
         Self {
             status,
             compression: compression::mode(config.compression_threshold),
@@ -127,6 +138,7 @@ impl ConnectionContext {
             ids: PlayIds::protocol_763(),
             max_players: i32::try_from(config.max_players).unwrap_or(i32::MAX),
             outbound_depth: OutboundQueue::DEFAULT_DEPTH,
+            world,
         }
     }
 
@@ -263,6 +275,14 @@ pub enum ConnectionError {
     Wire(#[from] WireError),
     #[error("world payload failed: {0}")]
     World(#[from] WorldError),
+    #[error("chunk store failed: {0}")]
+    ChunkStore(#[from] ChunkStoreError),
+    #[error("chunk column {x}/{z} is not present in region {region}")]
+    MissingChunkColumn {
+        region: horizon_core::RegionId,
+        x: i32,
+        z: i32,
+    },
     #[error("disconnect payload failed: {0}")]
     Disconnect(#[from] disconnect::DisconnectError),
     #[error("io failed: {0}")]
@@ -470,7 +490,19 @@ fn bootstrap_packets(context: &ConnectionContext) -> Result<Vec<Outbound>, Conne
     // Client-facing copy only: the world keeps Horizon ids (I2a goldens), while
     // this stream uses the smallest legal containers for translated vanilla ids.
     let policies = vec![PalettePolicy::Auto; fixture::layout().section_count()];
-    let chunk_body = vanilla::encode_client_chunk_body(&fixture::column(), &policies)?;
+    let column = context
+        .world
+        .get(
+            horizon_core::RegionId(0),
+            fixture::TEST_CHUNK_X,
+            fixture::TEST_CHUNK_Z,
+        )?
+        .ok_or(ConnectionError::MissingChunkColumn {
+            region: horizon_core::RegionId(0),
+            x: fixture::TEST_CHUNK_X,
+            z: fixture::TEST_CHUNK_Z,
+        })?;
+    let chunk_body = vanilla::encode_client_chunk_body(&column, &policies)?;
     Ok(vec![
         Outbound::new(ids.join_game, join_body),
         Outbound::new(
@@ -764,6 +796,7 @@ mod tests {
             ids: PlayIds::protocol_763(),
             max_players: 20,
             outbound_depth,
+            world: Arc::new(ChunkStore::fixture_in_memory()),
         }
     }
 

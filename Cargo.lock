@@ -272,6 +272,7 @@ dependencies = [
  "flate2",
  "horizon-core",
  "horizon-nbt",
+ "horizon-persistence",
  "horizon-region",
  "horizon-text",
  "horizon-ui",

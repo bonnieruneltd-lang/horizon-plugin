@@ -13,6 +13,8 @@ use crate::net::connection::{self, ConnectionContext, ConnectionOutcome};
 use crate::net::status::StatusInfo;
 use crate::region::{RegionReport, RegionSet};
 use crate::shutdown::{self, SignalEvent, FORCED_EXIT_CODE};
+use crate::world::store::{ChunkStore, ChunkStoreError};
+use horizon_persistence::{SaveReport, SaveTimer};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -32,6 +34,10 @@ pub enum ServerError {
     Region(String),
     #[error("task join failed: {0}")]
     Join(String),
+    #[error("chunk store startup failed: {0}")]
+    ChunkStore(#[from] ChunkStoreError),
+    #[error("region save failed: {0}")]
+    Save(String),
 }
 
 /// What a graceful shutdown accomplished. Logged by `main` and asserted by the
@@ -76,11 +82,27 @@ pub struct Server {
     config: ServerConfig,
     listener: TcpListener,
     local_addr: SocketAddr,
+    world: Arc<ChunkStore>,
 }
 
 impl Server {
     /// Binds `[server].bind:port` (port 0 = ephemeral).
     pub async fn bind(config: ServerConfig) -> Result<Self, ServerError> {
+        let world_root = config
+            .path
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."))
+            .join("world/regions");
+        let world = Arc::new(ChunkStore::open(
+            world_root,
+            config.region_ids.iter().copied(),
+        )?);
+        if world.recovered_temp_files() > 0 {
+            logging::warn(&format!(
+                "removed {} leftover region temp file(s); loaded committed state",
+                world.recovered_temp_files()
+            ));
+        }
         let listener =
             TcpListener::bind(config.bind)
                 .await
@@ -96,6 +118,7 @@ impl Server {
             config,
             listener,
             local_addr,
+            world,
         })
     }
 
@@ -120,11 +143,16 @@ impl Server {
             config,
             listener,
             local_addr,
+            world,
         } = self;
         logging::info(&format!("LISTENING {local_addr}"));
 
         let info = Arc::new(StatusInfo::from_config(&config));
-        let context = ConnectionContext::from_config(&config, Arc::clone(&info));
+        let context = ConnectionContext::from_config_with_world(
+            &config,
+            Arc::clone(&info),
+            Arc::clone(&world),
+        );
         let regions = RegionSet::build(
             &config.region_ids,
             config.rules.foundation.region.max_queued_tasks_per_region,
@@ -136,6 +164,37 @@ impl Server {
         ));
         let region_shutdown = shutdown.clone();
         let region_tasks = tokio::spawn(async move { regions.run(region_shutdown).await });
+
+        let (save_shutdown_tx, save_shutdown_rx) = watch::channel(false);
+        let save_timer = SaveTimer::new_payload(
+            world.persistence(),
+            world.dirty_tracker(),
+            world.clone(),
+            Duration::from_secs(30),
+        );
+        let latest_save_failures = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let failures_for_task = Arc::clone(&latest_save_failures);
+        let save_task = tokio::spawn(async move {
+            save_timer
+                .run(save_shutdown_rx, move |report: &SaveReport| {
+                    if !report.failed.is_empty() {
+                        logging::error(&format!(
+                            "region save cycle failed for {} region(s)",
+                            report.failed.len()
+                        ));
+                    } else if !report.written.is_empty() {
+                        logging::info(&format!(
+                            "region save cycle committed {} region(s)",
+                            report.written.len()
+                        ));
+                    }
+                    match failures_for_task.lock() {
+                        Ok(mut failures) => *failures = report.failed.clone(),
+                        Err(_) => logging::error("save failure report lock poisoned"),
+                    }
+                })
+                .await;
+        });
 
         let permits = Arc::new(Semaphore::new(config.max_connections));
         let mut connections: JoinSet<()> = JoinSet::new();
@@ -191,6 +250,23 @@ impl Server {
         let deadline = Instant::now() + config.shutdown_drain;
         let (region_result, (drained, aborted)) =
             tokio::join!(region_tasks, drain_connections(&mut connections, deadline));
+        let _ = save_shutdown_tx.send(true);
+        save_task
+            .await
+            .map_err(|error| ServerError::Join(error.to_string()))?;
+        let save_failures = latest_save_failures
+            .lock()
+            .map_err(|_| ServerError::Save("save failure report lock poisoned".into()))?
+            .clone();
+        if !save_failures.is_empty() {
+            return Err(ServerError::Save(
+                save_failures
+                    .iter()
+                    .map(|(region, error)| format!("{region}: {error}"))
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            ));
+        }
         let regions = match region_result {
             Ok(Ok(regions)) => regions,
             Ok(Err(error)) => return Err(ServerError::Region(error.to_string())),
@@ -279,15 +355,11 @@ async fn drain_connections(connections: &mut JoinSet<()>, deadline: Instant) -> 
     (drained, aborted)
 }
 
-/// I0 save hook: deliberately a no-op.
-///
-/// ADR-0001 §7: I0 reads config and writes nothing under `data/**`; the save
-/// hook runs on shutdown and is counted so the sequence is observable. Region
-/// persistence (temp + fsync + rename, per-region dirty generations) lands with
-/// I3.
+/// Save hook runs after region work has drained and the timer has performed its
+/// final dirty-region flush.
 fn save_hook(config: &ServerConfig) -> u32 {
     logging::info(&format!(
-        "save hook: no-op in I0 (config {}, no region files written)",
+        "save hook: no-op after region flush complete (config {})",
         config.path.display()
     ));
     1

@@ -51,6 +51,7 @@ pub mod light;
 pub mod palette;
 pub mod registry;
 pub mod section;
+pub mod store;
 pub mod vanilla;
 
 use horizon_core::wire::WireError;

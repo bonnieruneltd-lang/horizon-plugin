@@ -18,6 +18,7 @@ path = "src/main.rs"
 [dependencies]
 horizon-core.workspace = true
 horizon-nbt.workspace = true
+horizon-persistence.workspace = true
 horizon-region.workspace = true
 horizon-text.workspace = true
 horizon-ui.workspace = true

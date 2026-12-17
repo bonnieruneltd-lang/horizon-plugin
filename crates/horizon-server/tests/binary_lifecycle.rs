@@ -140,7 +140,7 @@ fn starts_binds_logs_the_loaded_config_and_answers_a_status_ping() {
         process.stderr_text()
     );
     assert_eq!(
-        process.count_lines("save hook: no-op"),
+        process.count_lines("save hook: no-op after region flush complete"),
         1,
         "the save hook runs exactly once"
     );
@@ -203,7 +203,10 @@ fn sigterm_drains_an_in_flight_status_ping_and_stops_accepting() {
         "in-flight drain exits 0\nstderr:\n{}",
         process.stderr_text()
     );
-    assert_eq!(process.count_lines("save hook: no-op"), 1);
+    assert_eq!(
+        process.count_lines("save hook: no-op after region flush complete"),
+        1
+    );
     assert!(!process.stderr_text().contains("panicked"));
 }
 
@@ -237,7 +240,7 @@ fn a_second_signal_during_the_drain_exits_two_without_double_saving() {
     );
     assert!(!stderr.contains("panicked"), "{stderr}");
     assert_eq!(
-        process.count_lines("save hook: no-op"),
+        process.count_lines("save hook: no-op after region flush complete"),
         0,
         "the forced exit happens before the save hook, never twice"
     );
@@ -258,7 +261,7 @@ fn a_redundant_signal_after_a_clean_exit_does_not_save_twice() {
         "kill must fail once the process has exited"
     );
     assert_eq!(
-        process.count_lines("save hook: no-op"),
+        process.count_lines("save hook: no-op after region flush complete"),
         1,
         "exactly one save across the whole lifetime"
     );
