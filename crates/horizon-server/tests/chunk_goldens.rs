@@ -30,6 +30,7 @@ use horizon_server::world::fixture;
 use horizon_server::world::palette::{self, PalettePolicy, BIOMES, BLOCK_STATES};
 use horizon_server::world::registry::{self, BlockRegistry, BlockState};
 use horizon_server::world::section::{ChunkSection, SECTION_BLOCKS};
+use horizon_server::world::vanilla;
 use horizon_server::world::WorldError;
 use horizon_ui::clientbound;
 
@@ -168,8 +169,8 @@ fn the_full_chunk_golden_parses_with_an_independent_reader() {
     let body = encode_chunk_data_body_with(&column, &fixture::policies()).expect("encode body");
     let golden = frozen("column_0_0", &body);
 
-    // The packet is the UI table's id followed by the body, and `Auto` (the
-    // streaming path) writes the same body except for the pinned direct section.
+    // The packet is the UI table's id followed by the body. This world-model
+    // encoder defaults to Auto; the client stream has a separate golden below.
     let payload = encode_chunk_data(chunk_id(), &column).expect("encode payload");
     assert_eq!(
         payload[0],
@@ -260,6 +261,34 @@ fn the_full_chunk_golden_parses_with_an_independent_reader() {
         .flatten()
         .all(|array| array.iter().all(|byte| *byte == 0xFF)));
     assert_eq!(light.block.iter().flatten().count(), 0);
+}
+
+#[test]
+fn the_client_column_golden_pins_translated_vanilla_ids_with_auto_policies() {
+    // This is the CLIENT byte stream: ids are translated to vanilla 763 values,
+    // unlike the world-model golden above, which pins Horizon ids.
+    let column = fixture::column();
+    let policies = vec![PalettePolicy::Auto; fixture::layout().section_count()];
+    let translated = vanilla::client_column(&column, &policies).expect("translate fixture");
+    let body = vanilla::encode_client_chunk_body(&column, &policies).expect("encode client body");
+    assert_eq!(
+        body,
+        encode_chunk_data_body_with(&translated, &policies).expect("encode translated body"),
+        "the client encoder forwards the explicit Auto policy set"
+    );
+    let golden = frozen("client_column_0_0", &body);
+
+    let mut payload = vec![clientbound::CHUNK_DATA as u8];
+    payload.extend_from_slice(&golden);
+    let parsed = spec::chunk(&payload, clientbound::CHUNK_DATA, 9);
+    assert_eq!(parsed.sections[0].states.bits, 0);
+    assert_eq!(parsed.sections[0].states.palette, vec![1]);
+    assert_eq!(parsed.sections[1].states.bits, 4);
+    assert_eq!(parsed.sections[1].states.palette.len(), 3);
+    assert_eq!(parsed.sections[1].states.long_count, 256);
+    assert_eq!(parsed.sections[2].states.bits, 4);
+    assert_eq!(parsed.sections[2].states.palette.len(), 12);
+    assert_eq!(parsed.sections[2].states.long_count, 256);
 }
 
 #[test]

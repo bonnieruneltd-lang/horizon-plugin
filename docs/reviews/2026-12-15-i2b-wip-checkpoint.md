@@ -42,21 +42,18 @@ re-run of the lead's spec client against the branch's binary shows:
      section 0 = single-value palette, value 1 (stone), 4096 non-air
 ```
 
-**Still open: the section-2 palette.** The probe's independent decoder fails its
-join/stream test with `section 2 is direct at 9 bits: left 4, right 9` — the
-join path re-encodes the fixture with an automatic palette, so section 2 goes
-out as 4-bit indirect, while `world::fixture` (I2a) specifies an explicit
-9-bit direct section and `chunk_goldens` pins that. Both encodings are legal 763
-wire; the question is which one the spec owns. Decide next session:
-either the join path keeps the fixture's `PalettePolicy::Direct` (then the probe
-assertion stands), or the I2a module doc and `join_state.rs` say the join path
-re-encodes with the auto policy and the probe asserts that. Do not leave the two
-documents disagreeing.
+**Historical checkpoint failure: the section-2 palette.** At the pause, the
+probe's independent decoder failed with `section 2 is direct at 9 bits: left 4,
+right 9` because the join path encoded the translated fixture with `Auto`. This
+was initially treated as an unresolved spec question. ADR-0002 revision 2 now
+settles it: the client stream uses explicit `Auto` policies over vanilla ids,
+while the unchanged I2a golden pins Horizon ids under `fixture::policies()`.
+These are distinct byte contracts, so the old probe assertion is stale pending
+the bug tester's authorized rewrite; Auto is no longer a join-path defect.
 
-Because of that failure the branch gate is: `fmt` exit 0, `clippy -D warnings`
-exit 0, `cargo test --workspace` **fails** (1 test: probe
-`join_streams_the_fixture_column_in_order`). That is why this branch is not on
-`main`.
+The gate recorded below was the gate state at the pause. The post-resolution gate
+must be rerun against ADR-0002 revision 2, with the old probe assertion expected
+to fail until its owner lands the rewrite.
 
 
 ## Resume steps for the next session

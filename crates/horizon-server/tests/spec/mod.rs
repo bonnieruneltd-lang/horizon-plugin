@@ -86,6 +86,7 @@ pub struct Container {
     pub bits: u8,
     pub palette: Vec<u32>,
     pub values: Vec<u32>,
+    pub long_count: usize,
 }
 
 impl Container {
@@ -102,6 +103,7 @@ impl Container {
                 bits,
                 palette: vec![value as u32],
                 values: vec![value as u32; entries],
+                long_count: 0,
             };
         }
         let mut palette = Vec::new();
@@ -113,13 +115,13 @@ impl Container {
             }
         }
         let per_long = 64 / bits as usize;
-        let longs = cursor.var_int() as usize;
+        let long_count = cursor.var_int() as usize;
         assert_eq!(
-            longs,
+            long_count,
             entries.div_ceil(per_long),
             "{bits} bits per entry over {entries} entries"
         );
-        let data: Vec<u64> = (0..longs).map(|_| cursor.i64() as u64).collect();
+        let data: Vec<u64> = (0..long_count).map(|_| cursor.i64() as u64).collect();
         let mask = (1u64 << bits) - 1;
         let mut values = Vec::with_capacity(entries);
         for index in 0..entries {
@@ -140,6 +142,7 @@ impl Container {
             bits,
             palette,
             values,
+            long_count,
         }
     }
 }

@@ -21,12 +21,15 @@
 //! silent 0: an unmapped state would otherwise become air on the client and
 //! quietly delete blocks. Nothing in the world model changes — the I2a golden
 //! byte traces still pin Horizon ids; only the client-facing copy is translated.
+//! Translation does not choose or alter palette policies: callers provide one
+//! policy per section, and the client path uses `Auto` at the join call site.
 //!
 //! Biomes are *not* translated here: their ids are indices into the dynamic
 //! biome registry the Join Game packet declares, and [`super::fixture`] already
 //! uses the index the join payload puts `minecraft:plains` at.
 
 use super::chunk::ChunkColumn;
+use super::palette::PalettePolicy;
 use super::registry;
 use super::section::ChunkSection;
 use super::WorldError;
@@ -69,7 +72,19 @@ pub fn vanilla_state(horizon_id: u32) -> Result<u32, WorldError> {
 /// the non-air count is recomputed from the mapped values, so a mapping onto
 /// vanilla air (none exist today) would still produce a consistent count.
 /// Heightmaps are recomputed from the mapped sections by the encoder, as always.
-pub fn client_column(column: &ChunkColumn) -> Result<ChunkColumn, WorldError> {
+///
+/// `policies` is the caller's wire contract, not a translation hint. Its length
+/// must match the column's section count; no policy is selected or changed here.
+pub fn client_column(
+    column: &ChunkColumn,
+    policies: &[PalettePolicy],
+) -> Result<ChunkColumn, WorldError> {
+    if policies.len() != column.sections().len() {
+        return Err(WorldError::SectionCount {
+            expected: column.sections().len(),
+            actual: policies.len(),
+        });
+    }
     let mut client = ChunkColumn::new(column.x, column.z, column.layout);
     *client.light_mut() = column.light().clone();
     for (index, section) in column.sections().iter().enumerate() {
@@ -84,16 +99,23 @@ pub fn client_column(column: &ChunkColumn) -> Result<ChunkColumn, WorldError> {
 }
 
 /// Encodes the `Chunk Data and Update Light` **body** for a client: the column
-/// with vanilla block-state ids and `PalettePolicy::Auto` palettes.
-pub fn encode_client_chunk_body(column: &ChunkColumn) -> Result<Vec<u8>, WorldError> {
-    super::chunk::encode_chunk_data_body(&client_column(column)?)
+/// with vanilla block-state ids and the caller-provided palette policies.
+pub fn encode_client_chunk_body(
+    column: &ChunkColumn,
+    policies: &[PalettePolicy],
+) -> Result<Vec<u8>, WorldError> {
+    let client = client_column(column, policies)?;
+    super::chunk::encode_chunk_data_body_with(&client, policies)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::world::fixture;
-    use crate::world::palette::PalettePolicy;
+
+    fn client_policies() -> Vec<PalettePolicy> {
+        vec![PalettePolicy::Auto; fixture::layout().section_count()]
+    }
 
     #[test]
     fn the_vanilla_763_state_ids_are_pinned() {
@@ -139,7 +161,7 @@ mod tests {
         column.sections_mut()[0] =
             ChunkSection::from_blocks(blocks, fixture::TEST_BIOME).expect("4096 blocks");
         assert_eq!(
-            client_column(&column),
+            client_column(&column, &client_policies()),
             Err(WorldError::NoVanillaMapping { id: 99 })
         );
     }
@@ -147,7 +169,8 @@ mod tests {
     #[test]
     fn the_client_column_carries_vanilla_ids_and_keeps_light() {
         let world = fixture::column();
-        let client = client_column(&world).expect("every fixture block is mapped");
+        let policies = client_policies();
+        let client = client_column(&world, &policies).expect("every fixture block is mapped");
 
         // Section 0 is all stone: vanilla 1.
         assert!(client.sections()[0].blocks().iter().all(|id| *id == 1));
@@ -183,6 +206,17 @@ mod tests {
         assert_eq!(
             ChunkSection::from_bytes(&bytes),
             Ok(client.sections()[0].clone())
+        );
+    }
+
+    #[test]
+    fn the_client_policy_set_must_match_the_column() {
+        assert_eq!(
+            client_column(&fixture::column(), &[PalettePolicy::Auto]),
+            Err(WorldError::SectionCount {
+                expected: fixture::layout().section_count(),
+                actual: 1,
+            })
         );
     }
 }

@@ -279,12 +279,12 @@ fn join_streams_the_fixture_world_then_answers_keep_alive() {
 
     // ---- 4. Chunk Data and Update Light ------------------------------------
     let chunk = expect_frame(&mut client, clientbound::CHUNK_DATA, "chunk data");
-    assert_eq!(
-        chunk.len(),
-        11_784,
-        "pinned chunk payload length (11 783-byte body + one-byte `0x24`)"
-    );
     let decoded = spec::chunk(&chunk, clientbound::CHUNK_DATA, 9);
+    assert_eq!(
+        &chunk[1..],
+        fixture_hex("chunk/client_column_0_0"),
+        "socket body is byte-identical to the translated client-path golden"
+    );
     assert_eq!((decoded.x, decoded.z), (0, 0), "the fixture column");
     assert_eq!(
         decoded.sections.len(),
@@ -303,6 +303,7 @@ fn join_streams_the_fixture_world_then_answers_keep_alive() {
         vec![1],
         "section 0 is a single vanilla stone state"
     );
+    assert_eq!(stone.states.long_count, 0, "single value has no data longs");
     assert!(
         stone.states.values.iter().all(|value| *value == 1),
         "every block is stone = 1"
@@ -321,12 +322,24 @@ fn join_streams_the_fixture_world_then_answers_keep_alive() {
         vec![125, 1, 22_450],
         "first-seen order: iron ore, stone, deepslate"
     );
+    assert_eq!(mixed.states.bits, 4, "section 1 is indirect at 4 bits");
+    assert_eq!(mixed.states.long_count, 256, "16 entries per long");
     assert_eq!(mixed.states.values[0], 125, "index 0 is iron ore");
     assert_eq!(mixed.states.values[1], 1, "index 1 is stone");
     assert_eq!(mixed.states.values[13], 22_450, "index 13 is deepslate");
 
     // Section 2 holds every registered state, so every vanilla id appears.
     let varied = &decoded.sections[2];
+    assert_eq!(
+        varied.states.bits, 4,
+        "12 distinct translated states fit a 4-bit indirect palette"
+    );
+    assert_eq!(varied.states.long_count, 256, "16 entries per long");
+    assert_eq!(
+        varied.states.palette.len(),
+        12,
+        "all mapped ids are present"
+    );
     let mut palette = varied.states.palette.clone();
     palette.sort_unstable();
     assert_eq!(
@@ -342,7 +355,19 @@ fn join_streams_the_fixture_world_then_answers_keep_alive() {
 
     for (index, section) in decoded.sections[3..].iter().enumerate() {
         assert_eq!(section.non_air, 0, "section {} is empty", index + 3);
+        assert_eq!(
+            section.states.bits,
+            0,
+            "section {} is single-valued",
+            index + 3
+        );
         assert_eq!(section.states.palette, vec![0], "air");
+        assert_eq!(
+            section.states.long_count,
+            0,
+            "section {} has no data array",
+            index + 3
+        );
     }
 
     // ---- 5. Keep-alive still works after the world ------------------------

@@ -283,9 +283,10 @@ pub fn encode_chunk_data_body(chunk: &ChunkColumn) -> Result<Vec<u8>, WorldError
 
 /// Encodes only the body with one explicit palette policy per section.
 ///
-/// The golden byte tests use this to pin a wire form `Auto` would never pick
-/// (Horizon's registry cannot overflow an 8-bit palette); the server streams
-/// with [`encode_chunk_data`]. `policies` must have one entry per section.
+/// The world-model golden uses this to pin a wire form `Auto` would never pick
+/// (Horizon's registry cannot overflow an 8-bit palette). Callers encoding a
+/// client stream also pass their policy set explicitly. `policies` must have
+/// one entry per section.
 pub fn encode_chunk_data_body_with(
     chunk: &ChunkColumn,
     policies: &[PalettePolicy],

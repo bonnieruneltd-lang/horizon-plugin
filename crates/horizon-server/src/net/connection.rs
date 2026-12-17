@@ -56,7 +56,7 @@ use crate::net::play::{self, PlayError, ServerboundPlay, MAX_PLAY_FRAME};
 use crate::net::state::{ClientboundId, ConnectionState, ServerboundId};
 use crate::net::status::{self, StatusError, StatusInfo, StatusOutcome};
 use crate::net::uuid::format_uuid;
-use crate::world::{fixture, vanilla, WorldError};
+use crate::world::{fixture, palette::PalettePolicy, vanilla, WorldError};
 use horizon_core::wire::WireError;
 use horizon_ui::{clientbound, serverbound};
 use std::sync::Arc;
@@ -467,8 +467,10 @@ fn bootstrap_packets(context: &ConnectionContext) -> Result<Vec<Outbound>, Conne
     let ids = context.ids;
     let join = join::JoinGame::server(context.max_players);
     let join_body = join::encode_join_game_body(&join)?;
-    // Client-facing copy only: the world keeps Horizon ids (I2a goldens).
-    let chunk_body = vanilla::encode_client_chunk_body(&fixture::column())?;
+    // Client-facing copy only: the world keeps Horizon ids (I2a goldens), while
+    // this stream uses the smallest legal containers for translated vanilla ids.
+    let policies = vec![PalettePolicy::Auto; fixture::layout().section_count()];
+    let chunk_body = vanilla::encode_client_chunk_body(&fixture::column(), &policies)?;
     Ok(vec![
         Outbound::new(ids.join_game, join_body),
         Outbound::new(
