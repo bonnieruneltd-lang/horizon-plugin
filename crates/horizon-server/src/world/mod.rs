@@ -49,6 +49,7 @@ pub mod fixture;
 pub mod heightmap;
 pub mod light;
 pub mod palette;
+pub mod player_inventory;
 pub mod registry;
 pub mod section;
 pub mod store;
