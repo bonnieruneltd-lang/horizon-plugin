@@ -12,7 +12,7 @@ layer — so ownership stays disjoint.
 | --- | --- | --- |
 | Server integrator | [`agents/server-integrator.md`](agents/server-integrator.md) | `horizon-server` binary, protocol/networking, chunk/world adapters, command dispatcher, region tick loop, graceful shutdown. |
 | UI developer | [`agents/ui-developer.md`](agents/ui-developer.md) | Menus/GUI packets, chat/tab/scoreboard formatting, resource-pack offer/download UI, custom-item presentation, terminal/spawner views. |
-| Bug tester | [`agents/bug-tester.md`](agents/bug-tester.md) | Adversarial tests, fuzzing, crash/concurrency/parity/regression suites, bug reports with reproducers. Does not change gameplay. |
+| Bug tester | [`agents/bug-tester.md`](agents/bug-tester.md) | Adversarial tests, fuzzing, crash/concurrency/parity/regression suites, the headless client harness (`crates/horizon-client/**`), bug reports with reproducers. Does not change gameplay. |
 | Feature implementer | [`agents/feature-implementer.md`](agents/feature-implementer.md) | New post-roadmap features, one phase per PR, behind config flags, with tests/docs and a proposed benchmark workload; the optimizer owns the harness and the number. |
 | Lead developer | [`agents/lead-dev.md`](agents/lead-dev.md) | Independent review gate for every PR, ADRs, cross-cutting API contracts, release checklist, flag-enable sign-off. Owns no feature code. |
 | Persona architect | [`agents/persona-architect.md`](agents/persona-architect.md) | `agents/**` (every playbook file), `prompts/**` (brief/prompt templates and versioning), persona/voice sections, persona evaluation/red-team, onboarding briefs, personality matrix. No feature code or technical sign-off. |
@@ -73,7 +73,7 @@ relax the shared rules below.
 
 ## Current green gate
 
-`cargo test --workspace` passes 590 tests (2 deliberately ignored: a probe
+`cargo test --workspace` passes 594 tests (2 deliberately ignored: a probe
    diagnostic dump and an I2b spec-client test the lead runs with `--ignored`);
    clippy and fmt are clean. The agent playbooks must keep that green while
    wiring the server layer.

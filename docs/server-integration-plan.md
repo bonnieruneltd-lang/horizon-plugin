@@ -16,8 +16,9 @@ started: I0 (skeleton, config, region set, graceful shutdown, status ping), I1
 (login/play state machine, compression, keep-alive, fuzz corpus), I2a (block
 registry, paletted sections, chunk data payload) and I2b (Join Game, position,
 the per-connection outbound queue and the fixture column streamed with vanilla
-763 ids) are merged, so `cargo test --workspace` passes 590 tests with clippy/fmt
-clean and the `horizon-server` binary serves a real 1.20.1 login **and join**. The
+763 ids) are merged, plus the headless client harness (`crates/horizon-client`),
+so `cargo test --workspace` passes 594 tests with clippy/fmt clean and the
+`horizon-server` binary serves a real 1.20.1 login **and join**. The
 engines still operate on explicit worlds/traits and need live adapters for chunks,
 players, commands and packets; § Milestone status records exactly what is proven
 and what is not.
@@ -153,8 +154,12 @@ A protocol-763 client can status-ping, log in and now **join**: it receives Join
 Game, a position and the deterministic fixture column, and its disconnect is
 clean. What it cannot do is leave that column — there is no chunk store or
 view-area streaming yet, and no real vanilla client has been run against it in
-this environment. That is the honest definition-of-done gap, and it is why no
-gameplay flag is enabled.
+this environment. A headless protocol-763 client harness (`crates/horizon-client`)
+is now merged and drives the real server binary in acceptance tests: it status-pings,
+logs in, joins, decodes the fixture column (11,783-byte body), answers keep-alives
+and closes cleanly. It is an independent implementation, not a vanilla client, so it
+does not close the definition-of-done gap by itself. That gap is why no gameplay
+flag is enabled.
 
 ## Parallel tracks
 
@@ -162,6 +167,7 @@ gameplay flag is enabled.
 | --- | --- | --- | --- |
 | Integration milestones I0–I10 | Server integrator | now | Reviewed by lead developer before each merge. |
 | UI packet/view models | UI developer | I1 | Golden packet codecs and view snapshots before world wiring. |
+| Headless client harness | Bug tester | merged | `crates/horizon-client/**` (protocol-763 client + `horizon-client` binary) is the acceptance vehicle for every later milestone; it is not a vanilla client. |
 | Bug harness/fuzzing | Bug tester | now | NBT, containers, economy, scheduler, datapack zip, voice packets. |
 | World/chunk | Server integrator | I0 | Integrator only; UI consumes world APIs. |
 | Feature implementation | Feature implementer | I5 | New features wait for live adapters and a feature flag rollout. |
@@ -174,7 +180,8 @@ gameplay flag is enabled.
   modules, command tree, server config defaults.
 - UI: `crates/horizon-text/**`, `crates/horizon-ui/**` (view models and
   protocol-763 payload encoders; no socket, no framing), resource-pack offer/UI.
-- Bug tester: `crates/*/tests/**`, root `tests/**`, fuzz harnesses; bug reports.
+- Bug tester: `crates/*/tests/**`, root `tests/**`, fuzz harnesses, the headless
+  client harness (`crates/horizon-client/**`); bug reports.
 - Feature implementer: new feature crate/module + its tests/docs, plus a
   proposed workload; the optimizer owns the `crates/horizon-bench/**` harness
   entry and the co-signed number.
