@@ -73,18 +73,20 @@ relax the shared rules below.
 
 ## Current green gate
 
-`cargo test --workspace` passes 594 tests (2 deliberately ignored: a probe
+`cargo test --workspace` passes 617 tests (2 deliberately ignored: a probe
    diagnostic dump and an I2b spec-client test the lead runs with `--ignored`);
    clippy and fmt are clean. The agent playbooks must keep that green while
    wiring the server layer.
 
 Milestone state (see `docs/server-integration-plan.md` § Milestone status):
-I0, I1, I2a (world/chunk codec) and I2b (join + streaming) are merged and
-reviewed. The `horizon-server` binary serves status ping, login, compression,
-keep-alive, Join Game, the spawn position and the deterministic fixture column
-streamed with vanilla 763 ids. It streams one fixture column and nothing else —
-no chunk store, no view-area streaming, no unload on leave, and no vanilla client
-has been run against it — so no feature flag may be enabled.
+I0, I1, I2a (world/chunk codec), I2b (join + streaming) and I3a (region store +
+save timer) are merged and reviewed. The `horizon-server` binary serves status ping,
+login, compression, keep-alive, Join Game, the spawn position and the deterministic
+fixture column streamed with vanilla 763 ids, and persists the loaded region
+through the temp+fsync+rename store. It streams one fixture column and nothing
+else — no view-area streaming, no unload on leave, no inventory/container wiring
+(I3b), and no vanilla client has been run against it — so no feature flag may be
+enabled.
 
 ## Personality matrix
 

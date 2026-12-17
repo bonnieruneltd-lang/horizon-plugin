@@ -17,8 +17,9 @@ started: I0 (skeleton, config, region set, graceful shutdown, status ping), I1
 registry, paletted sections, chunk data payload) and I2b (Join Game, position,
 the per-connection outbound queue and the fixture column streamed with vanilla
 763 ids) are merged, plus the headless client harness (`crates/horizon-client`),
-so `cargo test --workspace` passes 594 tests with clippy/fmt clean and the
-`horizon-server` binary serves a real 1.20.1 login **and join**. The
+so `cargo test --workspace` passes 617 tests with clippy/fmt clean and the
+`horizon-server` binary serves a real 1.20.1 login **and join**, and persists its
+loaded region through the temp+fsync+rename store (I3a). The
 engines still operate on explicit worlds/traits and need live adapters for chunks,
 players, commands and packets; § Milestone status records exactly what is proven
 and what is not.
@@ -141,7 +142,7 @@ on `main`; nothing here enables a feature flag.
 | I1 login/play, compression, keep-alive, fuzz | **merged** (`ccb4169`) | `docs/reviews/2026-12-15-i1-login-play.md`: real-socket login with offline UUID, 2 GiB compression bomb refused, timeout disconnect, 256-case seeded fuzz via the independent probe | play accepts keep-alive only; no world |
 | I2 world model + chunk codec (I2a) | **merged** (`8049ba8`) | `docs/reviews/2026-12-15-i2a-world-codec.md`: paletted container in all three modes, chunk payload goldens, byte-stable reload, hostile input refused | block/biome ids are Horizon ids, not vanilla's yet; join + streaming (I2b) |
 | I2b join + streaming | **merged** (region tip `d9a454b`) | `docs/reviews/2026-12-16-i2b-join-streaming.md`: Join Game 0x28 with registry/dimension NBT and the dynamic biome list, Set Center Chunk, Synchronize Player Position, per-connection outbound queue, Horizon→vanilla id mapping with an explicit palette policy (ADR-0002), translated-client golden, spec client joins and sees the column, probe rewrite, process-harness drain race fixed (1/10 → 0/20 measured) | only the fixture column is streamed, once at join: no chunk store, no view-area streaming, no unload on leave (I3); no vanilla client run yet |
-| I3 inventory/containers/saves | not started | — | needs I2; the chunk store arrives here |
+| I3 inventory/containers/saves | **I3a merged** (`3a2e49c`); I3b not started | `docs/reviews/2026-12-17-i3a-chunk-store.md`: region payload API, per-region dirty tracking, config-driven save timer, metadata-bounded reads, and mid-write SIGKILL evidence reproduced at library and server-binary level | I3b (inventory/containers) not started; encode cost ~24 ms/column; no vanilla client run |
 | I4 commands/permissions | not started | — | needs I2 |
 | I5 feature adapters | not started | — | needs I2–I4 |
 | I6 UI surfaces | **partly merged**: payload crate, menus, pack, tab list, id table | `docs/reviews/2026-12-15-merge-ui-and-adr.md`, `...-play-id-table.md` | no server-side wiring yet (I3/I6) |
