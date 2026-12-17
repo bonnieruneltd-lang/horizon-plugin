@@ -117,7 +117,7 @@ pub mod clientbound {
 /// ([`crate::click`], [`crate::pack`]).
 ///
 /// **Id only — the server owns the payload:** confirm teleportation, chat
-/// message, client status, keep alive and pong. Protocol 763 has no
+/// command/message, client status, keep alive and pong. Protocol 763 has no
 /// chunk-acknowledgement packet (chunk batching and its ack arrive with
 /// 764 / 1.20.2), so the acknowledgement this table owns is
 /// [`CONFIRM_TELEPORTATION`] for [`clientbound::PLAYER_POSITION`].
@@ -125,6 +125,8 @@ pub mod serverbound {
     /// Confirm Teleportation — serverbound play `0x00`; echoes the teleport id
     /// from [`clientbound::PLAYER_POSITION`].
     pub const CONFIRM_TELEPORTATION: i32 = 0x00;
+    /// Chat Command — serverbound play `0x04`; the signed command form.
+    pub const CHAT_COMMAND: i32 = 0x04;
     /// Chat Message — serverbound play `0x05`; plain player chat (signed
     /// fields included; commands use Chat Command at `0x04`).
     pub const CHAT_MESSAGE: i32 = 0x05;
