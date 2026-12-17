@@ -89,6 +89,7 @@ fn play_serverbound_ids_are_the_documented_1_20_1_values() {
         0x00,
         "Confirm Teleportation"
     );
+    assert_eq!(serverbound::CHAT_COMMAND, 0x04, "Chat Command");
     assert_eq!(serverbound::CHAT_MESSAGE, 0x05, "Chat Message");
     assert_eq!(serverbound::CLIENT_STATUS, 0x07, "Client Command (status)");
     assert_eq!(serverbound::KEEP_ALIVE, 0x12, "Keep Alive echo (play)");
@@ -158,6 +159,7 @@ fn play_id_table_has_no_duplicate_ids_within_a_direction() {
 
     assert_unique(
         vec![
+            (serverbound::CHAT_COMMAND, "CHAT_COMMAND"),
             (serverbound::CHAT_MESSAGE, "CHAT_MESSAGE"),
             (serverbound::CLICK_CONTAINER, "CLICK_CONTAINER"),
             (serverbound::CLIENT_STATUS, "CLIENT_STATUS"),
