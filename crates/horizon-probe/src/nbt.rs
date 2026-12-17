@@ -122,6 +122,9 @@ pub struct NbtSummary {
     /// element count of a list/array and 0 otherwise. Bounded by
     /// [`MAX_ROOT_KEYS`] and [`MAX_KEY_BYTES`] to stay a summary.
     pub root_keys: Vec<(String, u8, i64)>,
+    /// Small root long arrays, retained for wire-semantic checks such as chunk
+    /// heightmaps. Arrays larger than 64 entries remain summarized by count only.
+    pub root_long_arrays: Vec<(String, Vec<i64>)>,
 }
 
 impl NbtSummary {
@@ -141,6 +144,14 @@ impl NbtSummary {
             .map(|(_, _, count)| *count)
     }
 
+    /// Values of a small root long array called `name`.
+    pub fn root_long_array(&self, name: &str) -> Option<&[i64]> {
+        self.root_long_arrays
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, values)| values.as_slice())
+    }
+
     /// Root key names, in wire order.
     pub fn names(&self) -> Vec<&str> {
         self.root_keys
@@ -157,6 +168,7 @@ struct Skipper<'a> {
     max_depth_seen: usize,
     tags: usize,
     root_keys: Vec<(String, u8, i64)>,
+    root_long_arrays: Vec<(String, Vec<i64>)>,
 }
 
 /// Skips exactly one network NBT value, requiring it to consume `input`
@@ -184,6 +196,7 @@ pub fn skip_prefix_with_depth(input: &[u8], max_depth: usize) -> Result<NbtSumma
         max_depth_seen: 0,
         tags: 0,
         root_keys: Vec::new(),
+        root_long_arrays: Vec::new(),
     };
     let root_type = skipper.u8()?;
     if root_type != TAG_COMPOUND {
@@ -197,6 +210,7 @@ pub fn skip_prefix_with_depth(input: &[u8], max_depth: usize) -> Result<NbtSumma
         tags: skipper.tags,
         root_type,
         root_keys: skipper.root_keys,
+        root_long_arrays: skipper.root_long_arrays,
     })
 }
 
@@ -255,6 +269,19 @@ impl<'a> Skipper<'a> {
             .map(str::to_owned)
             .unwrap_or_else(|_| "<non-utf8>".to_string());
         self.root_keys.push((name, tag, count));
+    }
+
+    fn record_root_long_array(&mut self, name: &[u8], values: Option<Vec<i64>>) {
+        let Some(values) = values else {
+            return;
+        };
+        if self.root_long_arrays.len() >= MAX_ROOT_KEYS || name.len() > MAX_KEY_BYTES {
+            return;
+        }
+        let name = std::str::from_utf8(name)
+            .map(str::to_owned)
+            .unwrap_or_else(|_| "<non-utf8>".to_string());
+        self.root_long_arrays.push((name, values));
     }
 }
 
@@ -319,7 +346,13 @@ impl<'a> Skipper<'a> {
                         return Err(NbtError::UnknownTagType { tag });
                     }
                     let name = self.name()?;
-                    let count = self.payload(tag, depth + 1)?;
+                    let count = if depth == 1 && tag == TAG_LONG_ARRAY {
+                        let (count, values) = self.root_long_array()?;
+                        self.record_root_long_array(name, values);
+                        count
+                    } else {
+                        self.payload(tag, depth + 1)?
+                    };
                     if depth == 1 {
                         self.record_root_key(name, tag, count);
                     }
@@ -359,6 +392,36 @@ impl<'a> Skipper<'a> {
         }
         self.take(needed as usize)?;
         Ok(count)
+    }
+
+    /// Reads a root long array, retaining only values from arrays of at most 64
+    /// elements so a summary never turns a large untrusted array into an
+    /// allocation.
+    fn root_long_array(&mut self) -> Result<(i64, Option<Vec<i64>>), NbtError> {
+        self.tags += 1;
+        let count = self.count(TAG_LONG_ARRAY)?;
+        let needed = count.checked_mul(8).ok_or(NbtError::TooManyElements {
+            tag: TAG_LONG_ARRAY,
+            count,
+        })?;
+        if needed > self.remaining() as i64 {
+            return Err(NbtError::Truncated {
+                needed: needed as usize,
+                available: self.remaining(),
+            });
+        }
+        if count > 64 {
+            self.take(needed as usize)?;
+            return Ok((count, None));
+        }
+        let mut values = Vec::with_capacity(count as usize);
+        for _ in 0..count {
+            let bytes = self.take(8)?;
+            values.push(i64::from_be_bytes([
+                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+            ]));
+        }
+        Ok((count, Some(values)))
     }
 
     fn enter(&mut self, depth: usize) -> Result<(), NbtError> {
@@ -460,10 +523,30 @@ mod tests {
         assert_eq!(summary.root_count("bytes"), Some(3), "byte-array length");
         assert_eq!(summary.root_count("ints"), Some(2));
         assert_eq!(summary.root_count("longs"), Some(1));
+        assert_eq!(summary.root_long_array("longs"), Some(&[0][..]));
         assert_eq!(summary.root_count("list"), Some(3));
         assert_eq!(summary.root_count("empty"), Some(0));
         assert!(summary.root_tag("absent").is_none());
         assert_eq!(summary.names().len(), 13);
+    }
+
+    #[test]
+    fn root_long_array_values_are_retained_only_when_small() {
+        let mut out = Vec::new();
+        compound(&mut out, "");
+        put_entry(&mut out, TAG_LONG_ARRAY, "heightmap");
+        out.extend_from_slice(&65i32.to_be_bytes());
+        for value in 0..65i64 {
+            out.extend_from_slice(&value.to_be_bytes());
+        }
+        out.push(TAG_END);
+
+        let summary = skip_exactly(&out).expect("bounded long array");
+        assert_eq!(summary.root_count("heightmap"), Some(65));
+        assert!(
+            summary.root_long_array("heightmap").is_none(),
+            "large arrays are summarized without retaining their contents"
+        );
     }
 
     #[test]

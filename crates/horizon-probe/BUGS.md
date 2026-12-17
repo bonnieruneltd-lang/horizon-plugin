@@ -137,40 +137,25 @@ added; 763 does not have it.
 `x=8.5, y=100.0, z=8.5, yaw=0, pitch=0, flags=0, teleport id=1` — which the probe
 accepts.
 
-## PROBE-0004 — section 2 of the fixture column arrives as an indirect 4-bit palette, not the verified direct 9-bit one (S3 — open)
+## PROBE-0004 — section 2 streamed palette differed from the world-model assertion (closed: spec correction)
 
-**Severity:** S3 for a client (both encodings are legal and render the same blocks),
-but it contradicts the acceptance wire the lead independently verified ("section 2
-direct 9-bit") and drops the 9-bit packing path from end-to-end coverage — the one
-thing the I2a fixture forced `PalettePolicy::Direct` for.
+The original probe expected section 2 to be Horizon ids in a direct 9-bit
+container. That was the I2a world-model golden contract, not the bytes a 763
+client receives. ADR-0002 decision 4 corrects the probe contract: the client
+path translates to vanilla ids and uses `Auto`, so twelve states are an indirect
+4-bit palette. This was not a server defect.
 
-**Expected wire for section 2, from the verified layout:**
+The corrected wire assertion pins section 2's 12-entry mapped palette
+`[0, 1, 22450, 125, 127, 10, 9, 79, 15, 519, 80, 535]`, 256 longs, and 3,754
+non-air blocks (the mapped air entry occurs 342 times). It also independently
+checks all section palette ids against the pinned vanilla mapping, the four
+heightmap values against the mapped fixture's air pattern, and byte-identical
+chunk bodies on two fresh connections. The old direct-9-bit expectation is
+removed because it described a different id space and encoding policy, not
+because the streamed assertion was relaxed.
 
-```text
-bits per entry 09 | (no palette) | VarInt 586 | 586 longs
-```
-
-**Observed:**
-
-```text
-bits per entry 04 | VarInt 12 | 12 palette entries (00 01 ...) | VarInt 256 | 256 longs
-```
-
-Full decoded section 2 (probe dump): `non_air=3754`, palette
-`[0, 1, 22450, 125, 127, 10, 9, 79, 15, 519, 80, 535]`, 256 longs. The *content*
-is right (3754 non-air = 4096 − 342 air, palette starts at air); only the mode
-differs, because the client-facing re-encode uses `PalettePolicy::Auto`
-(`crates/horizon-server/src/world/vanilla.rs`) and a 12-entry palette fits 4 bits.
-
-**Reproducer:** `cargo test -p horizon-probe --test join_stream` fails at
-`assert_eq!(section.block.bits, 9)`, left 4. With only that assertion relaxed (a
-scratch copy, deleted afterwards) every other assertion of the suite passes,
-including sections 0/1/3..23, the light masks and both keep-alive directions.
-
-**Fix options (lead developer's call, not the probe's):** keep the fixture policy
-through the vanilla mapping (force `Direct { bits: 9 }` for section 2), or amend
-the verified expectation to "auto palette". Until one lands the suite stays
-strict: the probe does not weaken an assertion to turn the gate green.
+**Reproducer:** `cargo test -p horizon-probe --test join_stream` — pass with the
+ADR contract.
 
 ---
 
@@ -191,11 +176,12 @@ compressed and the announced size must match the inflated size and Adler-32.
 | Join Game payload ≥ 256 bytes therefore compressed; announced size = inflated size, Adler-32 valid | frame rule in `next_packet` | pass (1015-byte payload) |
 | 0x4E is `VarInt x, VarInt z` = (0,0), exactly 2 body bytes | `decode_center` | pass (after PROBE-0002) |
 | 0x3C: finite x/y/z inside −64..320, yaw/pitch, flags 0 (absolute), teleport id 1, exactly 34 body bytes; Confirm Teleportation echoed with id 1 | `Position::decode` + `confirm_teleportation` | pass (after PROBE-0003) |
-| 0x24: chunk (0,0); **24** sections (384-block column); four heightmaps `TAG_Long_Array` × 37 longs; no block entities; trust edges; exact consumption | `ChunkColumn::decode` + `assert_join` | pass |
-| section 0 single-value palette `1` (vanilla stone), 4096 non-air, no data longs; section 1 indirect 4-bit, 256 longs, 4096 non-air; section 2 direct 9-bit, no palette, 586 longs; sections 3..23 canonical empty air; every wire non-air count equals the count decoded from its own states | `assert_chunk_sections` | **fails — section 2 is 4-bit (PROBE-0004)**; the rest pass |
+| 0x24: exactly one chunk at (0,0); **24** sections (384-block column); four heightmaps `TAG_Long_Array` × 37 longs with mapped-column values; no block entities; trust edges; exact consumption | `ChunkColumn::decode` + `assert_join` | pass |
+| section 0 single-value palette `1` (vanilla stone), 4096 non-air, no data longs; section 1 indirect 4-bit palette `[125, 1, 22450]`, 256 longs, 4096 non-air; section 2 indirect 4-bit palette with the 12 mapped vanilla ids, 256 longs, 3754 non-air; sections 3..23 canonical empty air; every wire non-air count equals the count decoded from its own states | `assert_chunk_sections` | pass |
+| every block-state value is in the pinned vanilla mapping table; second fresh connection receives byte-identical Chunk Data body | `assert_chunk_sections` + two-connection check | pass |
 | one biome id, single-valued, identical across all 24 sections | `assert_chunk_sections` | pass (index 1) |
 | light: every mask bit < 26 light sections (`sections + 2`), ≤ 1 long each, data/empty masks disjoint; one 2048-byte array per set bit; array counts match the masks | `assert_light` | pass — sky {1,2,3}, empty sky {0,4..25}, block {}, empty block {0..25} |
-| keep-alive 0x23 answered with 0x12 and the id echoed; joined session stays open; status still served; no panic in the log | `echo_keep_alives` + post-chunk checks | pass (6 keep-alives echoed) |
+| keep-alive 0x23 answered with 0x12 and the id echoed; joined session stays open; status still served; no panic in the log; no second chunk/unexpected packet after the fixture column | `echo_keep_alives` + post-chunk checks | pass |
 | missing I2b is a loud skip by default and a hard failure with `HORIZON_PROBE_REQUIRE_I2B=1` or the `#[ignore]`d `join_game_must_be_present_after_login` | both tests | pass (skip path exercised before the I2b binary appeared) |
 
 ---

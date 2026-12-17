@@ -1,8 +1,8 @@
 //! Join and chunk streaming, checked from the wire (milestone I2b).
 //!
-//! This suite is written **before** the server has a join path, from the
-//! documented protocol-763 layout, so it can only pass by producing the
-//! documented bytes. The expectation, as independently verified by the lead:
+//! This suite checks the client-path contract from ADR-0002 against the streamed
+//! protocol-763 bytes. It independently decodes the body; it does not read the
+//! server's client golden or call its encoder. The expectation:
 //! after `Login Success` in play the server sends, in this order,
 //!
 //! ```text
@@ -73,6 +73,7 @@ struct Trace {
     center: (i32, i32),
     position: Position,
     chunk: ChunkColumn,
+    chunk_body: Vec<u8>,
     chunk_compressed: bool,
     keep_alives: usize,
 }
@@ -135,7 +136,7 @@ fn drive(client: &mut PlayClient, deadline: Duration) -> Result<Outcome, PlayErr
     let mut join: Option<(JoinGame, bool)> = None;
     let mut center: Option<(i32, i32)> = None;
     let mut position: Option<Position> = None;
-    let mut chunk: Option<(ChunkColumn, bool)> = None;
+    let mut chunk: Option<(ChunkColumn, Vec<u8>, bool)> = None;
 
     loop {
         let remaining = deadline.saturating_sub(started.elapsed());
@@ -206,14 +207,14 @@ fn drive(client: &mut PlayClient, deadline: Duration) -> Result<Outcome, PlayErr
             PLAY_CHUNK_DATA => {
                 let decoded = ChunkColumn::decode(&packet.body, packet.payload_length)
                     .map_err(|error| payload_error(&packet, error))?;
-                chunk = Some((decoded, packet.compressed));
+                chunk = Some((decoded, packet.body, packet.compressed));
             }
             _ => unreachable!("only the four required ids reach this match"),
         }
         stage += 1;
         if stage == expected.len() {
             let (join, join_compressed) = join.expect("Join Game decoded");
-            let (chunk, chunk_compressed) = chunk.expect("Chunk Data decoded");
+            let (chunk, chunk_body, chunk_compressed) = chunk.expect("Chunk Data decoded");
             return Ok(Outcome::Complete(Box::new(Trace {
                 order,
                 join,
@@ -221,6 +222,7 @@ fn drive(client: &mut PlayClient, deadline: Duration) -> Result<Outcome, PlayErr
                 center: center.expect("Set Center Chunk decoded"),
                 position: position.expect("position decoded"),
                 chunk,
+                chunk_body,
                 chunk_compressed,
                 keep_alives,
             })));
@@ -315,6 +317,15 @@ fn assert_join(trace: &Trace) {
     assert_eq!((chunk.x, chunk.z), (0, 0), "the center chunk's column");
     assert!(trace.chunk_compressed, "Chunk Data arrived uncompressed");
     assert_eq!(
+        chunk.payload_length,
+        trace.chunk_body.len() + 1,
+        "the declared uncompressed packet length includes exactly its one-byte id"
+    );
+    assert!(
+        chunk.payload_length >= THRESHOLD as usize,
+        "Chunk Data exceeds the configured compression threshold"
+    );
+    assert_eq!(
         chunk.section_count(),
         OVERWORLD_SECTIONS,
         "a 384-block column is {OVERWORLD_SECTIONS} sections"
@@ -345,6 +356,7 @@ fn assert_join(trace: &Trace) {
             "heightmap {name} long count"
         );
     }
+    assert_fixture_heightmaps(chunk);
     assert!(
         chunk.block_entities.is_empty(),
         "the fixture column carries no block entities: {:?}",
@@ -353,9 +365,61 @@ fn assert_join(trace: &Trace) {
     assert!(chunk.trust_edges, "the fixture column trusts edges");
 }
 
+/// The fixture's mapped states preserve its only air pattern: in section 2,
+/// block index `i % 12 == 0` is air and all other mapped ids are non-air. Every
+/// heightmap therefore has height 47 or 48, with the top block missing exactly
+/// where `(x + 4*z) % 12 == 0`.
+fn assert_fixture_heightmaps(chunk: &ChunkColumn) {
+    let expected: Vec<u16> = (0..256)
+        .map(|column| {
+            let x = column % 16;
+            let z = column / 16;
+            if (x + 4 * z) % 12 == 0 {
+                47
+            } else {
+                48
+            }
+        })
+        .collect();
+    let names = [
+        "MOTION_BLOCKING",
+        "MOTION_BLOCKING_NO_LEAVES",
+        "OCEAN_FLOOR",
+        "WORLD_SURFACE",
+    ];
+    let mut reference: Option<Vec<u16>> = None;
+    for name in names {
+        let longs = chunk
+            .heightmaps
+            .root_long_array(name)
+            .unwrap_or_else(|| panic!("heightmap {name} values are available"));
+        let decoded: Vec<u16> = (0..256)
+            .map(|index| {
+                let word = longs[index / 7] as u64;
+                ((word >> ((index % 7) * 9)) & 0x1ff) as u16
+            })
+            .collect();
+        assert_eq!(
+            decoded, expected,
+            "heightmap {name} matches the mapped fixture's non-air columns"
+        );
+        if let Some(reference) = &reference {
+            assert_eq!(
+                &decoded, reference,
+                "heightmap {name} agrees with its peers"
+            );
+        } else {
+            reference = Some(decoded);
+        }
+    }
+}
+
 /// The chunk contents: section palettes, non-air counts and light sizes.
 fn assert_chunk_sections(trace: &Trace) {
     let chunk = &trace.chunk;
+    // Pinned vanilla 763 block-state ids for the twelve states in the fixture.
+    // These are protocol registry ids, not Horizon's dense 0..=11 state ids.
+    const VANILLA_BLOCK_STATE_IDS: &[i32] = &[0, 1, 9, 10, 15, 79, 80, 125, 127, 519, 535, 22_450];
 
     // Section 0: one stone state everywhere -> single-value palette, 1 = stone
     // in the vanilla 763 block-state registry, all 4096 positions non-air.
@@ -394,26 +458,50 @@ fn assert_chunk_sections(trace: &Trace) {
         256,
         "4096 entries at 16 per long"
     );
+    assert_eq!(
+        section.block.palette.as_deref(),
+        Some(&[125, 1, 22_450][..]),
+        "first-seen palette order is iron ore, stone, deepslate"
+    );
     assert_eq!(section.non_air, 4096, "section 1 is solid");
     assert_eq!(section.block.non_air(), 4096);
 
-    // Section 2: a direct 9-bit container with no palette on the wire.
+    // Section 2: twelve mapped states fit an indirect 4-bit palette under Auto.
     let section = &chunk.sections[2];
-    assert_eq!(section.block.bits, 9, "section 2 is direct at 9 bits");
+    assert_eq!(
+        section.block.bits, 4,
+        "section 2 uses the smallest legal indirect width"
+    );
     assert!(
-        section.block.palette.is_none(),
-        "a direct container has no palette"
+        section.block.palette.is_some(),
+        "an indirect container carries its mapped palette"
+    );
+    assert_eq!(
+        section.block.palette.as_deref(),
+        Some(&[0, 1, 22_450, 125, 127, 10, 9, 79, 15, 519, 80, 535][..]),
+        "section 2's first-seen palette is the mapped 0..=11 state sequence"
     );
     assert_eq!(
         section.block.longs.len(),
-        586,
-        "4096 entries at 7 per long (one bit wasted per long)"
+        256,
+        "4096 entries at 16 per long"
     );
-    assert!(
-        section.block.values.iter().all(|value| *value < 512),
-        "a 9-bit container cannot hold a state id above 511"
+    assert_eq!(
+        section.non_air,
+        (4096 - 4096_usize.div_ceil(12)) as i16,
+        "one air state in every twelve fixture positions"
     );
     assert_eq!(usize::from(section.non_air as u16), section.block.non_air());
+    for (index, value) in [0, 1, 22_450, 125, 127, 10, 9, 79, 15, 519, 80, 535]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(
+            section.block.state(index),
+            value,
+            "section 2 mapped block at fixture index {index}"
+        );
+    }
 
     // Sections 3..23: canonical empty sections (single air, no data array).
     for (index, section) in chunk.sections.iter().enumerate().skip(3) {
@@ -425,6 +513,30 @@ fn assert_chunk_sections(trace: &Trace) {
             "section {index} is air"
         );
         assert!(section.block.longs.is_empty());
+    }
+
+    // Every decoded palette value on the wire belongs to the separately pinned
+    // vanilla mapping table. Dense Horizon registry ids such as 2, 3, 4, 5, 6,
+    // 7, 8, and 11 are rejected unless they independently occur in that table.
+    for (index, section) in chunk.sections.iter().enumerate() {
+        let palette = section
+            .block
+            .palette
+            .as_ref()
+            .expect("indirect or single-value blocks have a palette");
+        for value in palette {
+            assert!(
+                VANILLA_BLOCK_STATE_IDS.contains(value),
+                "section {index} leaks unmapped block-state id {value} onto the wire"
+            );
+        }
+        for position in 0..section.block.values.len() {
+            let state = i32::from(section.block.state(position));
+            assert!(
+                VANILLA_BLOCK_STATE_IDS.contains(&state),
+                "section {index} block {position} has non-vanilla state id {state}"
+            );
+        }
     }
 
     // One biome across the whole column, canonically single-valued, and the
@@ -449,6 +561,27 @@ fn assert_chunk_sections(trace: &Trace) {
 /// Light masks and arrays: documented sizes, disjoint data/empty masks.
 fn assert_light(trace: &Trace) {
     let chunk = &trace.chunk;
+    assert_eq!(
+        chunk.sky_mask.iter().collect::<Vec<_>>(),
+        vec![1, 2, 3],
+        "fixture sky light is present in light sections 1..=3"
+    );
+    assert_eq!(
+        chunk.empty_sky_mask.iter().collect::<Vec<_>>(),
+        std::iter::once(0)
+            .chain(4..OVERWORLD_LIGHT_SECTIONS)
+            .collect::<Vec<_>>(),
+        "all other fixture sky sections are explicitly empty"
+    );
+    assert!(
+        chunk.block_mask.iter().next().is_none(),
+        "fixture has no block light"
+    );
+    assert_eq!(
+        chunk.empty_block_mask.iter().collect::<Vec<_>>(),
+        (0..OVERWORLD_LIGHT_SECTIONS).collect::<Vec<_>>(),
+        "every fixture block-light section is empty"
+    );
     for (name, mask) in [
         ("sky", &chunk.sky_mask),
         ("block", &chunk.block_mask),
@@ -498,6 +631,17 @@ fn assert_light(trace: &Trace) {
     assert!(
         !chunk.sky_light.is_empty(),
         "the fixture column has sky light; all-empty light means the server sent nothing"
+    );
+    assert!(
+        chunk
+            .sky_light
+            .iter()
+            .all(|array| array.iter().all(|byte| *byte == 0xff)),
+        "fixture sky light is uniformly level 15"
+    );
+    assert!(
+        chunk.block_light.is_empty(),
+        "fixture has no block-light arrays"
     );
 }
 
@@ -593,8 +737,28 @@ fn join_streams_the_fixture_column_in_order() {
     assert_chunk_sections(&trace);
     assert_light(&trace);
 
+    // A second, fresh login must not perturb palette order or packed data.
+    let mut second_client =
+        PlayClient::login(server.addr(), "ProbeI2bAgain").expect("second independent login");
+    let second_trace =
+        match drive(&mut second_client, JOIN_DEADLINE).expect("drive the second join sequence") {
+            Outcome::Complete(trace) => trace,
+            Outcome::Absent { seen, keep_alives } => {
+                panic!("second connection got no join: {keep_alives} keep-alive(s), ids {seen:?}")
+            }
+        };
+    assert_join(&second_trace);
+    assert_chunk_sections(&second_trace);
+    assert_light(&second_trace);
+    assert_eq!(
+        second_trace.chunk_body, trace.chunk_body,
+        "fresh connections receive byte-identical Chunk Data bodies"
+    );
+    drop(second_client);
+
     // Keep-alives must keep coming on a streamed session: the server drops a
     // client that stops answering, and the probe proves both directions here.
+    // This also rejects any second/unexpected chunk after the one decoded above.
     let echoed = echo_keep_alives(&mut client, Duration::from_secs(6)).expect("keep-alive echo");
     assert!(
         echoed >= 1,
