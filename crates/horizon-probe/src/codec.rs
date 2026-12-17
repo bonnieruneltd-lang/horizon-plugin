@@ -42,7 +42,11 @@ pub enum ProtoError {
     TrailingBytes(usize),
     /// A packet id that the state does not accept.
     UnexpectedPacketId { expected: i32, actual: i32 },
-    /// A socket error (reset, broken pipe, timeout).
+    /// The socket read deadline elapsed before the frame was complete. Kept
+    /// distinct from [`ProtoError::Io`] because "nothing arrived yet" is a
+    /// *result* every play-state loop has to branch on, not a transport error.
+    Timeout,
+    /// A socket error (reset, broken pipe).
     Io(String),
 }
 
@@ -69,6 +73,7 @@ impl fmt::Display for ProtoError {
                     "unexpected packet id {actual:#04x}, expected {expected:#04x}"
                 )
             }
+            Self::Timeout => write!(f, "read deadline elapsed before the frame was complete"),
             Self::Io(message) => write!(f, "socket error: {message}"),
         }
     }
@@ -228,6 +233,14 @@ pub fn read_frame_with_cap<R: Read>(
             }
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Err(ProtoError::Timeout);
+            }
             Err(error) => return Err(ProtoError::Io(error.to_string())),
         }
         prefix.push(byte[0]);
@@ -260,6 +273,11 @@ pub fn read_frame_with_cap<R: Read>(
                 needed: length as usize,
                 available: 0,
             }
+        } else if matches!(
+            error.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+        ) {
+            ProtoError::Timeout
         } else {
             ProtoError::Io(error.to_string())
         }

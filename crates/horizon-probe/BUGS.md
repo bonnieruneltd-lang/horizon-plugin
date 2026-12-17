@@ -1,22 +1,26 @@
 # horizon-probe — findings
 
 Probe: independent protocol-763 client (`crates/horizon-probe`), no
-`horizon_core::wire`, no `horizon_ui::proto`, no `horizon_server::*`.
+`horizon_core::wire`, no `horizon_ui::proto`, no `horizon_server::*`, no
+third-party codec or inflater (the NBT skipper, the zlib/DEFLATE decompressor
+and the play decoders are written from the documented layout).
 System under test: `target/debug/horizon-server`, spawned per test on an
 ephemeral port (`[server] port = 0`), driven over TCP, stopped with `SIGTERM`.
 
 Session: 2026-12-15, protocol 763, rustc/cargo 1.100.1, debug profile.
-Tree: `main` at `cec7b01` **plus uncommitted I1 work** in
-`crates/horizon-server/src/net/{connection,login,play,compression,disconnect,uuid}.rs`
-(the integrator was landing I1 during this session; `net/connection.rs` is the
-handshake dispatch that runs now).
+Tree: `main` at `fc322f2` **plus uncommitted I2b work** in
+`crates/horizon-server/src/net/{connection,join,outbound,play}.rs`,
+`src/world/vanilla.rs`, `tests/join_state.rs` (the integrator was landing the
+join while this suite was written), plus the probe changes below.
 
 Reproduce everything with:
 
 ```bash
-cargo build -p horizon-server              # the binary the probe attacks
-cargo test -p horizon-probe                # 5 suites
-cargo test -p horizon-probe -- --ignored   # the PROBE-0001 reproducer (fails today)
+cargo build -p horizon-server                        # the binary the probe attacks
+cargo test -p horizon-probe                          # 6 suites (unit + 5 socket)
+cargo test -p horizon-probe --test join_stream -- --ignored --nocapture   # wire dump
+HORIZON_PROBE_REQUIRE_I2B=1 cargo test -p horizon-probe --test join_stream # strict join
+cargo test -p horizon-probe -- --ignored             # the PROBE-0001 reproducer (fails today)
 ```
 
 ---
@@ -86,6 +90,102 @@ needed; drop the `#[ignore]` on the reproducer when it lands.
 
 ---
 
+## PROBE-0002 — `Set Center Chunk` wrote chunk x as an `Int`, so three bytes had to be skipped (S2 — fixed in the I2b tree during this session)
+
+**Severity:** S2 (protocol/desync). A 763 client reads `VarInt chunk x, VarInt chunk z`
+for 0x4E; it consumes two of the five body bytes and then reads the remaining
+`00 00 00` as the next frame's length prefix, so every later packet is misframed.
+
+**Expected (763 `Set Center Chunk` 0x4E):** `VarInt chunk x || VarInt chunk z`;
+for chunk (0,0) the body is `00 00` and the payload is 3 bytes with the id.
+
+**Observed** (binary built 20:32; the probe dumps the packet verbatim):
+
+```text
+packet 0x4e: payload=6 body=5 compressed=false body[..5]=0000000000
+  Set Center Chunk: Err(TrailingBytes { packet: "Set Center Chunk", count: 3 })
+```
+
+i.e. `Int(0)` (`00 00 00 00`) followed by `VarInt(0)`.
+
+**Reproducer:** `cargo test -p horizon-probe --test join_stream -- --ignored --nocapture wire_dump`,
+and the strict suite fails on the same packet with
+`play packet payload: id 0x4e, 6 payload bytes ... TrailingBytes { count: 3 }`.
+
+**Status:** the working tree at 20:34 sends `payload=3 body=0000`, which the probe
+decodes as `(0, 0)`. The strict assertion is what caught this, so it stays.
+
+## PROBE-0003 — `Synchronize Player Position` carried the 1.20.2 dismount byte (S2 — fixed in the I2b tree during this session)
+
+**Severity:** S2 (protocol/desync). 763's 0x3C ends at the teleport id; the extra
+byte becomes the first byte of the next frame's length prefix.
+
+**Expected:** x, y, z (8+8+8) + yaw, pitch (4+4) + flags (1) + `VarInt teleport id`
+(1) = **34 body bytes** for teleport id 1.
+
+**Observed** (same dump, binary built 20:32):
+
+```text
+packet 0x3c: payload=36 body=35 ... trailing 0x00
+  Position: Err(TrailingBytes { packet: "Synchronize Player Position", count: 1 })
+```
+
+The trailing `0x00` is `dismount_vehicle`, a field protocol **764** (1.20.2)
+added; 763 does not have it.
+
+**Status:** the 20:34 tree sends 34 bytes —
+`x=8.5, y=100.0, z=8.5, yaw=0, pitch=0, flags=0, teleport id=1` — which the probe
+accepts.
+
+## PROBE-0004 — section 2 streamed palette differed from the world-model assertion (closed: spec correction)
+
+The original probe expected section 2 to be Horizon ids in a direct 9-bit
+container. That was the I2a world-model golden contract, not the bytes a 763
+client receives. ADR-0002 decision 4 corrects the probe contract: the client
+path translates to vanilla ids and uses `Auto`, so twelve states are an indirect
+4-bit palette. This was not a server defect.
+
+The corrected wire assertion pins section 2's 12-entry mapped palette
+`[0, 1, 22450, 125, 127, 10, 9, 79, 15, 519, 80, 535]`, 256 longs, and 3,754
+non-air blocks (the mapped air entry occurs 342 times). It also independently
+checks all section palette ids against the pinned vanilla mapping, the four
+heightmap values against the mapped fixture's air pattern, and byte-identical
+chunk bodies on two fresh connections. The old direct-9-bit expectation is
+removed because it described a different id space and encoding policy, not
+because the streamed assertion was relaxed.
+
+**Reproducer:** `cargo test -p horizon-probe --test join_stream` — pass with the
+ADR contract.
+
+---
+
+## Join/stream suite evidence (I2b)
+
+`tests/join_stream.rs`, protocol 763, `compression_threshold = 256`,
+`keep_alive_secs = 1`, `keep_alive_timeout_secs = 3`. Every packet is decoded by
+the probe's own play decoders (`src/play.rs`), NBT skipper (`src/nbt.rs`) and
+zlib inflater (`src/inflate.rs`); a frame at or above the threshold must arrive
+compressed and the announced size must match the inflated size and Adler-32.
+
+| what the wire must show | assertion | result |
+| --- | --- | --- |
+| login: `Login Start` → `Set Compression 0x03(256)` → `Login Success 0x02` (UUID + name + 0 properties); 763 has no Login Acknowledged | `PlayClient::login`, anything else is an error | pass |
+| play order `0x28`, `0x4E`, `0x3C`, `0x24`; only keep-alive 0x23 may interleave (answered) — every other id is a hard failure naming the id and its bytes, because no other 763 id is verified here | `join_streams_the_fixture_column_in_order` | pass (38 ms, no interleaving) |
+| Join Game: entity id, hardcore, gamemode 0..=3, previous gamemode −1..=3, world names, codec NBT, dimension type `minecraft:overworld`, world name in the list, hashed seed, max players, view/simulation distance 2..=32, four booleans, death-location flag + optional fields, portal cooldown, **exactly** consumed | `JoinGame::decode` + `assert_join` | pass |
+| codec is one well-formed compound that ends where the next field starts, declares `minecraft:dimension_type` and `minecraft:worldgen/biome`, nesting ≤ 512 | NBT skipper + `assert_join` | pass |
+| Join Game payload ≥ 256 bytes therefore compressed; announced size = inflated size, Adler-32 valid | frame rule in `next_packet` | pass (1015-byte payload) |
+| 0x4E is `VarInt x, VarInt z` = (0,0), exactly 2 body bytes | `decode_center` | pass (after PROBE-0002) |
+| 0x3C: finite x/y/z inside −64..320, yaw/pitch, flags 0 (absolute), teleport id 1, exactly 34 body bytes; Confirm Teleportation echoed with id 1 | `Position::decode` + `confirm_teleportation` | pass (after PROBE-0003) |
+| 0x24: exactly one chunk at (0,0); **24** sections (384-block column); four heightmaps `TAG_Long_Array` × 37 longs with mapped-column values; no block entities; trust edges; exact consumption | `ChunkColumn::decode` + `assert_join` | pass |
+| section 0 single-value palette `1` (vanilla stone), 4096 non-air, no data longs; section 1 indirect 4-bit palette `[125, 1, 22450]`, 256 longs, 4096 non-air; section 2 indirect 4-bit palette with the 12 mapped vanilla ids, 256 longs, 3754 non-air; sections 3..23 canonical empty air; every wire non-air count equals the count decoded from its own states | `assert_chunk_sections` | pass |
+| every block-state value is in the pinned vanilla mapping table; second fresh connection receives byte-identical Chunk Data body | `assert_chunk_sections` + two-connection check | pass |
+| one biome id, single-valued, identical across all 24 sections | `assert_chunk_sections` | pass (index 1) |
+| light: every mask bit < 26 light sections (`sections + 2`), ≤ 1 long each, data/empty masks disjoint; one 2048-byte array per set bit; array counts match the masks | `assert_light` | pass — sky {1,2,3}, empty sky {0,4..25}, block {}, empty block {0..25} |
+| keep-alive 0x23 answered with 0x12 and the id echoed; joined session stays open; status still served; no panic in the log; no second chunk/unexpected packet after the fixture column | `echo_keep_alives` + post-chunk checks | pass |
+| missing I2b is a loud skip by default and a hard failure with `HORIZON_PROBE_REQUIRE_I2B=1` or the `#[ignore]`d `join_game_must_be_present_after_login` | both tests | pass (skip path exercised before the I2b binary appeared) |
+
+---
+
 ## Everything else: no defects found
 
 Evidence, all reproduced against the real binary (commands in the table are
@@ -125,6 +225,18 @@ Evidence, all reproduced against the real binary (commands in the table are
   uncommitted I1 work. The status path itself is I0 code
   (`status::serve_after_handshake`), but a defect in committed `main` that the I1
   diff happens to mask would not show up here.
+- **Join/stream (I2b) gaps.** No vanilla client runs here, so "a client renders
+  it" is still unproven; the join suite proves the bytes and the field order. The
+  server's Join Game declares `view_distance = 2` (the documented legal floor) —
+  legal, not a defect, but a real client would see a 2-chunk view. The play
+  keep-alive *timeout* (a silent client being dropped) is I1's
+  `binary_login` suite, not re-tested here; this suite proves the echo direction
+  and that the session stays open. The probe has no compressor, so it cannot send
+  a compressed clientbound-format frame; the server's decompressor is covered by
+  the I1 fuzz corpus and the 2 GiB compression-bomb test, not by this suite.
+- **The join suite's section-2 expectation is the lead's verified wire.** If the
+  lead amends "direct 9-bit" to "auto palette", PROBE-0004 closes as an
+  expectation change and the assertion changes with it in a reviewed diff.
 
 ---
 

@@ -251,6 +251,8 @@ pub struct ServerProcess {
     pid: u32,
     stdout: Arc<Mutex<Vec<String>>>,
     stderr: Arc<Mutex<Vec<String>>>,
+    stdout_pump: Option<std::thread::JoinHandle<()>>,
+    stderr_pump: Option<std::thread::JoinHandle<()>>,
 }
 
 impl ServerProcess {
@@ -268,11 +270,11 @@ impl ServerProcess {
         let mut child = command.spawn().expect("spawn horizon-server");
         let stdout = Arc::new(Mutex::new(Vec::new()));
         let stderr = Arc::new(Mutex::new(Vec::new()));
-        pump(
+        let stdout_pump = pump(
             child.stdout.take().expect("stdout piped"),
             Arc::clone(&stdout),
         );
-        pump(
+        let stderr_pump = pump(
             child.stderr.take().expect("stderr piped"),
             Arc::clone(&stderr),
         );
@@ -282,6 +284,8 @@ impl ServerProcess {
             pid,
             stdout,
             stderr,
+            stdout_pump: Some(stdout_pump),
+            stderr_pump: Some(stderr_pump),
         }
     }
 
@@ -356,7 +360,10 @@ impl ServerProcess {
         let deadline = Instant::now() + timeout;
         loop {
             match self.child.try_wait() {
-                Ok(Some(status)) => return status,
+                Ok(Some(status)) => {
+                    self.join_output_pumps();
+                    return status;
+                }
                 Ok(None) => {
                     assert!(
                         Instant::now() < deadline,
@@ -378,18 +385,33 @@ impl ServerProcess {
             .filter(|line| line.contains(needle))
             .count()
     }
-}
 
-impl Drop for ServerProcess {
-    fn drop(&mut self) {
-        if matches!(self.child.try_wait(), Ok(None)) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+    /// Joins both pipe readers after the child exits, so text read after
+    /// `wait_exit` includes every line written before the pipes closed.
+    fn join_output_pumps(&mut self) {
+        if let Some(pump) = self.stdout_pump.take() {
+            pump.join().expect("stdout pump joins");
+        }
+        if let Some(pump) = self.stderr_pump.take() {
+            pump.join().expect("stderr pump joins");
         }
     }
 }
 
-fn pump(stream: impl Read + Send + 'static, sink: Arc<Mutex<Vec<String>>>) {
+impl Drop for ServerProcess {
+    fn drop(&mut self) {
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+        self.join_output_pumps();
+    }
+}
+
+fn pump(
+    stream: impl Read + Send + 'static,
+    sink: Arc<Mutex<Vec<String>>>,
+) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         for line in BufReader::new(stream).lines() {
             match line {
@@ -397,7 +419,7 @@ fn pump(stream: impl Read + Send + 'static, sink: Arc<Mutex<Vec<String>>>) {
                 Err(_) => return,
             }
         }
-    });
+    })
 }
 
 // ---------------------------------------------------------------------------

@@ -27,6 +27,12 @@ pub struct ServerSpec {
     pub shutdown_drain_secs: u64,
     pub worker_threads: usize,
     pub region_ids: Vec<u32>,
+    /// `Set Compression` threshold in payload bytes (`-1` disables it).
+    pub compression_threshold: i32,
+    /// Seconds between clientbound play keep-alives.
+    pub keep_alive_secs: u64,
+    /// Deadline for an unanswered keep-alive.
+    pub keep_alive_timeout_secs: u64,
 }
 
 impl Default for ServerSpec {
@@ -38,6 +44,9 @@ impl Default for ServerSpec {
             shutdown_drain_secs: 5,
             worker_threads: 2,
             region_ids: vec![0],
+            compression_threshold: 256,
+            keep_alive_secs: 15,
+            keep_alive_timeout_secs: 30,
         }
     }
 }
@@ -174,13 +183,19 @@ pub fn render_config(spec: &ServerSpec) -> String {
          max_connections = {}\n\
          motd = {}\n\
          max_players = {}\n\
-         region_ids = [{}]\n",
+         region_ids = [{}]\n\
+         compression_threshold = {}\n\
+         keep_alive_secs = {}\n\
+         keep_alive_timeout_secs = {}\n",
         spec.worker_threads,
         spec.shutdown_drain_secs,
         spec.max_connections,
         toml_string(&spec.motd),
         spec.max_players,
-        region_ids
+        region_ids,
+        spec.compression_threshold,
+        spec.keep_alive_secs,
+        spec.keep_alive_timeout_secs
     ));
     kept
 }
@@ -406,6 +421,9 @@ mod tests {
             shutdown_drain_secs: 1,
             worker_threads: 2,
             region_ids: vec![0, 1],
+            compression_threshold: 64,
+            keep_alive_secs: 1,
+            keep_alive_timeout_secs: 3,
         };
         let text = render_config(&spec);
         assert_eq!(
@@ -417,6 +435,9 @@ mod tests {
         assert!(text.contains("max_connections = 8"));
         assert!(text.contains("region_ids = [0, 1]"));
         assert!(text.contains("max_players = 7"));
+        assert!(text.contains("compression_threshold = 64"));
+        assert!(text.contains("keep_alive_secs = 1"));
+        assert!(text.contains("keep_alive_timeout_secs = 3"));
         assert!(text.contains("motd = \"quote \\\" and \\\\ and \u{4e16}\""));
         assert!(text.contains("[meta]"));
         assert!(text.contains("[foundation]"));

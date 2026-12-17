@@ -47,6 +47,18 @@ fn log_in(process: &ServerProcess) -> ProtocolClient {
     client.enable_compression(256);
     let success = client.read_frame().expect("login success");
     assert_eq!(success[0], 0x02, "Login Success id");
+    // I2b: the play bootstrap (Join Game, centre chunk, teleport, chunk data)
+    // arrives before the first keep-alive. Check the order, do not skip it.
+    for expected in [
+        horizon_ui::clientbound::JOIN_GAME,
+        horizon_ui::clientbound::SET_CENTER_CHUNK,
+        horizon_ui::clientbound::PLAYER_POSITION,
+        horizon_ui::clientbound::CHUNK_DATA,
+    ] {
+        let payload = client.read_frame().expect("play bootstrap packet");
+        let (id, _) = VarInt::read_from(&payload).expect("packet id");
+        assert_eq!(id.value(), expected, "play bootstrap order");
+    }
     client
 }
 

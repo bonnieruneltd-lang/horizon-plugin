@@ -16,7 +16,9 @@ All specified phases and features are implemented and merged to `main`:
 | Datapacks | #10 | `horizon-datapack` | 23 tests; folder/deflated zip; functions/tags/macros; loot; advancements; worldgen; four pack shapes. |
 
 Current `main` gate: `cargo fmt --check`, `cargo clippy --workspace
---all-targets -- -D warnings`, and `cargo test --workspace` (552 tests).
+--all-targets -- -D warnings`, and `cargo test --workspace` (590 tests, 2
+deliberately ignored: one probe diagnostic dump that prints and does not assert,
+and one I2b spec-client test the lead runs explicitly with `--ignored`).
 
 ## Server integration (in progress)
 
@@ -28,13 +30,16 @@ being wired on top of them. Merged so far (review records in `docs/reviews/`):
 | I0 | `horizon-server` binary: strict anchored config, tokio runtime, one region actor per `RegionId`, SIGTERM drain + forced second-signal exit, status ping with JSON and ping/pong echo | `docs/reviews/2026-12-15-i0-server-skeleton.md` |
 | I1 | Login for protocol 763 (no Login Acknowledged — that is 764), offline UUID, zlib compression bounded before allocation, keep-alive with timeout disconnect, fuzz corpus | `docs/reviews/2026-12-15-i1-login-play.md` |
 | I2a | Block registry, paletted 16³ sections (single/indirect/direct), heightmaps, light and the 0x24 Chunk Data payload with pinned goldens — socket-free | `docs/reviews/2026-12-15-i2a-world-codec.md` |
+| I2b | Join Game (0x28) with registry/dimension NBT and the dynamic biome list, Set Center Chunk, Synchronize Player Position, the per-connection outbound queue and the fixture column streamed with vanilla 763 block-state ids (ADR-0002) — a protocol-763 client logs in and joins a world | `docs/reviews/2026-12-16-i2b-join-streaming.md` |
 
-Not yet: join and chunk streaming (I2b), inventory/containers/saves (I3), commands
-(I4), feature adapters (I5), server-side UI wiring (I6), ops/worldgen (I7),
-automation/voice (I8), datapack execution (I9), soak/rollout (I10). A vanilla
-client can status-ping and log in; it cannot join a world yet. **No feature flag
-is enabled** and the shipped defaults in `data/horizon_world_rules.toml` still
-hold every gameplay flag at `false`.
+Not yet: a real chunk store, view-area streaming and unload on leave (I3),
+inventory/containers/saves (I3), commands (I4), feature adapters (I5),
+server-side UI wiring (I6), ops/worldgen (I7), automation/voice (I8), datapack
+execution (I9), soak/rollout (I10). A client can status-ping, log in and receive
+the deterministic fixture column; it cannot yet walk out of it, and no vanilla
+client has been run against it. **No feature flag is enabled** and the shipped
+defaults in `data/horizon_world_rules.toml` still hold every gameplay flag at
+`false`.
 
 
 ## Configuration defaults

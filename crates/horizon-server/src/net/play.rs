@@ -1,11 +1,10 @@
-//! Play state (I1): keep-alive and disconnect.
-//!
-//! I1 carries exactly two packets in each direction after the login state
-//! machine hands the connection over:
+//! Play state: keep-alive, teleport confirmation and disconnect (I1 + I2b).
 //!
 //! ```text
 //! clientbound Keep Alive     VarInt(id) || Long(keep_alive_id)
 //! serverbound Keep Alive     VarInt(id) || Long(keep_alive_id)   (echoed)
+//! serverbound Confirm Teleportation
+//!                            VarInt(id) || VarInt(teleport_id)
 //! clientbound Disconnect     VarInt(id) || String(reason JSON)
 //! ```
 //!
@@ -14,9 +13,11 @@
 //! passed in as [`ClientboundId`]/[`ServerboundId`], so the server cannot drift
 //! from the UI crate's table.
 //!
-//! The world payloads (Join Game, chunks, position) belong to I2; until then a
-//! client that logs in sees keep-alives and nothing else, which is a documented
-//! I1 gap rather than a half-sent world.
+//! `Confirm Teleportation` (I2b) is the client's echo of the
+//! `Synchronize Player Position` the join handshake sends; a teleport is only
+//! complete once the echo arrives. Every other serverbound id is
+//! [`PlayError::UnknownPacketId`] carrying the id, so the play loop can name it
+//! in the disconnect reason.
 
 use crate::net::state::{ClientboundId, ServerboundId};
 use horizon_core::wire::{VarInt, WireError};
@@ -59,7 +60,62 @@ pub fn decode_keep_alive(id: ServerboundId, payload: &[u8]) -> Result<i64, PlayE
     Ok(i64::from_be_bytes(bytes))
 }
 
-/// A rejected play payload. Every variant is reachable from untrusted bytes.
+/// A serverbound play packet this server understands (I2b).
+///
+/// Protocol 763 play has many serverbound packets; I2b accepts exactly the two
+/// it can honour, and every other id is an error that names the id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerboundPlay {
+    /// The echo of a clientbound keep-alive.
+    KeepAlive(i64),
+    /// The echo of a clientbound `Synchronize Player Position`.
+    ConfirmTeleportation(i32),
+}
+
+/// Decodes one serverbound play payload against the ids from the UI table.
+///
+/// Only these two packets are accepted; anything else is
+/// [`PlayError::UnknownPacketId`] with the id the peer sent, so the disconnect
+/// reason can name it.
+pub fn decode_serverbound(
+    keep_alive: ServerboundId,
+    confirm_teleportation: ServerboundId,
+    payload: &[u8],
+) -> Result<ServerboundPlay, PlayError> {
+    let (packet_id, _) = VarInt::read_from(payload)?;
+    if packet_id.value() == keep_alive.0 {
+        return decode_keep_alive(keep_alive, payload).map(ServerboundPlay::KeepAlive);
+    }
+    if packet_id.value() == confirm_teleportation.0 {
+        return decode_confirm_teleportation(confirm_teleportation, payload)
+            .map(ServerboundPlay::ConfirmTeleportation);
+    }
+    Err(PlayError::UnknownPacketId {
+        state: "play",
+        id: packet_id.value(),
+    })
+}
+
+/// Decodes a serverbound `Confirm Teleportation`: `VarInt(id) || VarInt(teleport)`.
+pub fn decode_confirm_teleportation(id: ServerboundId, payload: &[u8]) -> Result<i32, PlayError> {
+    let (packet_id, offset) = VarInt::read_from(payload)?;
+    if packet_id.value() != id.0 {
+        return Err(PlayError::UnknownPacketId {
+            state: "play",
+            id: packet_id.value(),
+        });
+    }
+    let (teleport_id, used) = VarInt::read_from(&payload[offset..])?;
+    if payload.len() != offset + used {
+        return Err(PlayError::BadLength {
+            packet: "confirm teleportation",
+            expected: offset + used,
+            actual: payload.len(),
+        });
+    }
+    Ok(teleport_id.value())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum PlayError {
     #[error("packet id {id:#04x} is not a packet I1 accepts in state {state}")]
@@ -130,6 +186,55 @@ mod tests {
         );
         assert!(matches!(
             decode_keep_alive(serverbound, &[]),
+            Err(PlayError::Wire(WireError::Truncated { .. }))
+        ));
+    }
+
+    #[test]
+    fn serverbound_play_accepts_keep_alive_and_confirm_teleportation() {
+        let keep_alive = ServerboundId(horizon_ui::serverbound::KEEP_ALIVE);
+        let confirm = ServerboundId(horizon_ui::serverbound::CONFIRM_TELEPORTATION);
+
+        let mut echo = VarInt::new(keep_alive.0).to_bytes();
+        echo.extend_from_slice(&7i64.to_be_bytes());
+        assert_eq!(
+            decode_serverbound(keep_alive, confirm, &echo),
+            Ok(ServerboundPlay::KeepAlive(7))
+        );
+
+        let mut ack = VarInt::new(confirm.0).to_bytes();
+        VarInt::new(1).write_to(&mut ack);
+        assert_eq!(
+            decode_serverbound(keep_alive, confirm, &ack),
+            Ok(ServerboundPlay::ConfirmTeleportation(1))
+        );
+
+        // The 764 `Login Acknowledged` id (0x03) is not a 763 play packet, and
+        // the error carries the id so the disconnect can name it.
+        assert_eq!(
+            decode_serverbound(keep_alive, confirm, &[0x03]),
+            Err(PlayError::UnknownPacketId {
+                state: "play",
+                id: 0x03
+            })
+        );
+
+        // A confirm with trailing bytes is refused rather than truncated, and a
+        // confirm with no teleport id is a wire error — never teleport id 0.
+        let mut long = VarInt::new(confirm.0).to_bytes();
+        VarInt::new(1).write_to(&mut long);
+        long.push(0);
+        assert!(matches!(
+            decode_serverbound(keep_alive, confirm, &long),
+            Err(PlayError::BadLength {
+                packet: "confirm teleportation",
+                expected: 2,
+                actual: 3
+            })
+        ));
+        let truncated = VarInt::new(confirm.0).to_bytes();
+        assert!(matches!(
+            decode_serverbound(keep_alive, confirm, &truncated),
             Err(PlayError::Wire(WireError::Truncated { .. }))
         ));
     }

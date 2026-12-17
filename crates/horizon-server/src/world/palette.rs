@@ -73,8 +73,9 @@ impl ContainerLimits {
 
 /// How [`encode`] should choose the wire form.
 ///
-/// [`PalettePolicy::Auto`] is the streaming path: single value when every entry
-/// is equal, an indirect palette whenever it fits, direct otherwise.
+/// [`PalettePolicy::Auto`] picks the smallest legal form: single value when every
+/// entry is equal, an indirect palette whenever it fits, direct otherwise. Client
+/// stream callers spell this policy at their call site.
 ///
 /// The explicit variants exist because a *golden byte test* has to pin a form
 /// the automatic rule would never choose (Horizon's registry has fewer than 257
