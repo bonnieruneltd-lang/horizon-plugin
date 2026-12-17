@@ -32,6 +32,22 @@ async fn save_dirty(world: &Arc<ChunkStore>) {
     );
 }
 
+async fn set_block_bounded(
+    world: Arc<ChunkStore>,
+    region: RegionId,
+    position: (i32, i32, i32),
+    block: u32,
+) {
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        tokio::task::spawn_blocking(move || world.set_block(region, (0, 0), position, block)),
+    )
+    .await
+    .expect("region mutation completes within two seconds")
+    .expect("region mutation task joins")
+    .expect("region mutation succeeds");
+}
+
 #[tokio::test]
 async fn changed_column_survives_drop_reload_and_client_encoding() {
     let dir = tempfile::tempdir().unwrap();
@@ -143,7 +159,123 @@ fn column_payload_has_a_version_and_refuses_truncation() {
     assert!(decode_columns(&encoded[..encoded.len() - 1]).is_err());
     let mut unknown_version = encoded;
     unknown_version[4..8].copy_from_slice(&99u32.to_le_bytes());
-    assert!(decode_columns(&unknown_version).is_err());
+    assert!(matches!(
+        decode_columns(&unknown_version),
+        Err(horizon_server::world::store::ChunkStoreError::Corruption(message))
+            if message.contains("unsupported chunk-region version")
+    ));
+}
+
+#[test]
+fn column_payload_rejects_duplicate_mismatched_and_trailing_records() {
+    let columns = BTreeMap::from([((0, 0), fixture::column())]);
+    let encoded = encode_columns(&columns).unwrap();
+
+    let mut duplicate = encoded.clone();
+    duplicate[8..12].copy_from_slice(&2_u32.to_le_bytes());
+    duplicate.extend_from_slice(&encoded[12..]);
+    assert!(matches!(
+        decode_columns(&duplicate),
+        Err(horizon_server::world::store::ChunkStoreError::Corruption(message))
+            if message.contains("duplicate column coordinates")
+    ));
+
+    let mut mismatched = encoded.clone();
+    mismatched[12..16].copy_from_slice(&1_i32.to_be_bytes());
+    assert!(matches!(
+        decode_columns(&mismatched),
+        Err(horizon_server::world::store::ChunkStoreError::Corruption(message))
+            if message.contains("differ from chunk payload")
+    ));
+
+    let mut trailing = encoded;
+    trailing.push(0);
+    assert!(matches!(
+        decode_columns(&trailing),
+        Err(horizon_server::world::store::ChunkStoreError::Corruption(message))
+            if message.contains("trailing bytes")
+    ));
+}
+
+#[tokio::test]
+async fn two_region_owners_persist_independent_columns_with_bounded_waits() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("regions");
+    let template = fixture::column();
+    let region_one = BTreeMap::from([((0, 0), template.clone())]);
+    let region_zero_untouched = template.block_at(2, 0, 2).unwrap();
+    let region_one_untouched = template.block_at(1, 0, 1).unwrap();
+    let store = horizon_persistence::RegionStore::new(&root);
+    store
+        .save_payload(
+            RegionId(1),
+            PayloadKind::Chunks,
+            encode_columns(&region_one).unwrap(),
+        )
+        .unwrap();
+
+    let world = Arc::new(ChunkStore::open(&root, [RegionId(0), RegionId(1)]).unwrap());
+    set_block_bounded(
+        Arc::clone(&world),
+        RegionId(0),
+        (1, 0, 1),
+        horizon_server::world::registry::GLASS,
+    )
+    .await;
+    set_block_bounded(
+        Arc::clone(&world),
+        RegionId(1),
+        (2, 0, 2),
+        horizon_server::world::registry::STONE,
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(5), save_dirty(&world))
+        .await
+        .expect("both region saves complete within five seconds");
+    drop(world);
+
+    let reopened = Arc::new(ChunkStore::open(&root, [RegionId(0), RegionId(1)]).unwrap());
+    let read = |region: RegionId, position: (i32, i32, i32)| {
+        let world = Arc::clone(&reopened);
+        tokio::task::spawn_blocking(move || {
+            world
+                .get(region, 0, 0)
+                .unwrap()
+                .expect("column is present")
+                .block_at(position.0, position.1, position.2)
+                .unwrap()
+        })
+    };
+    let region_zero_change =
+        tokio::time::timeout(Duration::from_secs(2), read(RegionId(0), (1, 0, 1)))
+            .await
+            .expect("region 0 read completes within two seconds")
+            .unwrap();
+    let region_one_change =
+        tokio::time::timeout(Duration::from_secs(2), read(RegionId(1), (2, 0, 2)))
+            .await
+            .expect("region 1 read completes within two seconds")
+            .unwrap();
+    let region_zero_other =
+        tokio::time::timeout(Duration::from_secs(2), read(RegionId(0), (2, 0, 2)))
+            .await
+            .expect("region 0 isolation read completes within two seconds")
+            .unwrap();
+    let region_one_other =
+        tokio::time::timeout(Duration::from_secs(2), read(RegionId(1), (1, 0, 1)))
+            .await
+            .expect("region 1 isolation read completes within two seconds")
+            .unwrap();
+    assert_eq!(region_zero_change, horizon_server::world::registry::GLASS);
+    assert_eq!(region_one_change, horizon_server::world::registry::STONE);
+    assert_eq!(
+        region_zero_other, region_zero_untouched,
+        "region 1 mutation leaked into region 0"
+    );
+    assert_eq!(
+        region_one_other, region_one_untouched,
+        "region 0 mutation leaked into region 1"
+    );
 }
 
 /// Child process body used by the SIGKILL test. It mutates only in memory and
