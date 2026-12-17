@@ -6,6 +6,7 @@ use common::*;
 use horizon_blockentity::{BlockEntity as TypedBlockEntity, BlockEntityKind, ItemStack};
 use horizon_core::wire::VarInt;
 use horizon_core::{BlockPos, RegionId};
+use horizon_nbt::NbtTag;
 use horizon_persistence::{PayloadKind, RegionStore};
 use horizon_server::inventory::ItemRegistry;
 use horizon_server::world::{chunk::BlockEntity as ChunkEntity, fixture, store::encode_columns};
@@ -45,6 +46,58 @@ fn seed_separate_container_world(dir: &Path) {
     RegionStore::new(dir.join("world/regions"))
         .save_payload(RegionId(0), PayloadKind::Chunks, payload)
         .expect("write separate deterministic container region");
+}
+
+fn seed_partial_shift_world(dir: &Path) {
+    let mut column = fixture::column();
+    let tagged = |slot, count, data: &str| {
+        ItemStack::new(slot, "minecraft:stone", count)
+            .with_custom_data(NbtTag::String(data.to_string()))
+    };
+    let typed = TypedBlockEntity::new(BlockEntityKind::Chest, BlockPos::new(0, -18, 0))
+        .with_item(tagged(0, 16, "must-not-be-overwritten"))
+        .with_item(tagged(1, 10, "shift-source"))
+        .with_item(tagged(3, 64, "shift-source"));
+    let raw = ChunkEntity::new(
+        0,
+        0,
+        -18,
+        i32::from(BlockEntityKind::Chest.numeric()),
+        typed.to_nbt().tag,
+    )
+    .expect("test block entity coordinates");
+    column.push_block_entity(raw);
+    let columns = BTreeMap::from([((fixture::TEST_CHUNK_X, fixture::TEST_CHUNK_Z), column)]);
+    let payload = encode_columns(&columns).expect("encode partial shift world");
+    RegionStore::new(dir.join("world/regions"))
+        .save_payload(RegionId(0), PayloadKind::Chunks, payload)
+        .expect("write partial shift region");
+}
+
+fn seed_metadata_world(dir: &Path) -> NbtTag {
+    let tagged = ItemStack::new(0, "minecraft:stone", 20)
+        .with_custom_name("{\"text\":\"byte-preserved\"}")
+        .with_damage(37)
+        .with_custom_data(NbtTag::String("opaque custom data".to_string()));
+    let tag = tagged.tag.clone().expect("seeded item tag");
+    let mut column = fixture::column();
+    let typed =
+        TypedBlockEntity::new(BlockEntityKind::Chest, BlockPos::new(0, -18, 0)).with_item(tagged);
+    let raw = ChunkEntity::new(
+        0,
+        0,
+        -18,
+        i32::from(BlockEntityKind::Chest.numeric()),
+        typed.to_nbt().tag,
+    )
+    .expect("test block entity coordinates");
+    column.push_block_entity(raw);
+    let columns = BTreeMap::from([((fixture::TEST_CHUNK_X, fixture::TEST_CHUNK_Z), column)]);
+    let payload = encode_columns(&columns).expect("encode metadata world");
+    RegionStore::new(dir.join("world/regions"))
+        .save_payload(RegionId(0), PayloadKind::Chunks, payload)
+        .expect("write metadata region");
+    tag
 }
 
 fn log_in(process: &ServerProcess) -> ProtocolClient {
@@ -114,6 +167,64 @@ fn open_chest(client: &mut ProtocolClient) -> (u8, i32, u64) {
     assert_eq!(seen_window, window_id);
     assert_eq!(carried, 0);
     (window_id, state, count)
+}
+
+fn open_chest_with_tagged_items(client: &mut ProtocolClient) -> (u8, i32, Vec<u8>) {
+    let mut use_on = VarInt::new(0).to_bytes();
+    let packed = (-18i64) & 0x0fff;
+    use_on.extend_from_slice(&packed.to_be_bytes());
+    VarInt::new(1).write_to(&mut use_on);
+    for _ in 0..3 {
+        use_on.extend_from_slice(&0.5f32.to_be_bytes());
+    }
+    use_on.push(0);
+    VarInt::new(0).write_to(&mut use_on);
+    let mut frame = VarInt::new(serverbound::USE_ITEM_ON).to_bytes();
+    frame.extend_from_slice(&use_on);
+    client.send_frame(&frame).expect("Use Item On");
+
+    let open = client.read_frame().expect("Open Screen");
+    assert_eq!(packet_id(&open), clientbound::OPEN_SCREEN);
+    let mut open_reader = PayloadReader::new(body(&open));
+    let window_id = open_reader.read_var_int().expect("window id") as u8;
+    let _menu_type = open_reader.read_var_int().expect("menu type");
+    let _title = open_reader.read_string(32767).expect("title");
+    open_reader.finish().expect("complete Open Screen");
+
+    let contents = client.read_frame().expect("Container Content");
+    assert_eq!(packet_id(&contents), clientbound::SET_CONTAINER_CONTENT);
+    let mut content_header = PayloadReader::new(body(&contents));
+    assert_eq!(content_header.read_u8().expect("content window"), window_id);
+    let state = content_header.read_var_int().expect("content state");
+    assert_eq!(content_header.read_var_int().expect("slot count"), 63);
+    (window_id, state, body(&contents).to_vec())
+}
+
+fn slot_nbt_wire(packet: &[u8]) -> Vec<u8> {
+    let bytes = body(packet);
+    let mut offset = 1; // window id
+    let (_, used) = VarInt::read_from(&bytes[offset..]).expect("state id");
+    offset += used + 2; // state id plus slot index
+    assert_eq!(bytes[offset], 1, "slot stack present");
+    offset += 1;
+    let (_, used) = VarInt::read_from(&bytes[offset..]).expect("item id");
+    offset += used + 1; // item id plus count
+    bytes[offset..].to_vec()
+}
+
+fn counts_for_nbt(content: &[u8], nbt: &[u8]) -> Vec<u8> {
+    let mut counts = Vec::new();
+    let mut from = 0;
+    while let Some(relative) = content[from..]
+        .windows(nbt.len())
+        .position(|bytes| bytes == nbt)
+    {
+        let index = from + relative;
+        assert!(index > 0, "NBT has a preceding stack count");
+        counts.push(content[index - 1]);
+        from = index + nbt.len();
+    }
+    counts
 }
 
 fn decode_contents(bytes: &[u8]) -> (u8, i32, u64, u64) {
@@ -441,6 +552,202 @@ fn concurrent_players_cannot_pick_up_the_same_container_stack() {
         128,
         "one live container plus both connection-local cursors conserves items"
     );
+    assert!(server.signal("TERM"));
+    assert_eq!(server.wait_exit(Duration::from_secs(15)).code(), Some(0));
+}
+
+#[test]
+fn partial_shift_merge_preserves_source_slot_and_all_other_stacks() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    seed_partial_shift_world(dir.path());
+    let config = config(dir.path());
+    let mut server = ServerProcess::spawn(None, &["--config", config.to_str().expect("path")]);
+    let mut client = log_in(&server);
+    let (window, state, _contents) = open_chest_with_tagged_items(&mut client);
+    let initial_count = 90;
+    assert_eq!(initial_count, 90);
+
+    // Slot 3 has 64 of custom-data A. Slot 1 has 10 of A, leaving only 54
+    // destination spaces; slot 0 contains unrelated custom-data B. A valid
+    // shift merge must leave 10 A in slot 3, fill slot 1, and preserve B.
+    click(&mut client, window, state, 3, 1, None);
+
+    let first = client.read_frame().expect("source slot update");
+    let first_id = packet_id(&first);
+    if first_id == clientbound::DISCONNECT {
+        let mut observer = log_in(&server);
+        let (_, _, contents) = open_chest_with_tagged_items(&mut observer);
+        let a = horizon_nbt::to_bytes(&horizon_nbt::NamedTag::root(NbtTag::Compound(
+            BTreeMap::from([(
+                "custom_data".to_string(),
+                NbtTag::String("shift-source".to_string()),
+            )]),
+        )));
+        let b = horizon_nbt::to_bytes(&horizon_nbt::NamedTag::root(NbtTag::Compound(
+            BTreeMap::from([(
+                "custom_data".to_string(),
+                NbtTag::String("must-not-be-overwritten".to_string()),
+            )]),
+        )));
+        let a_counts = counts_for_nbt(&contents, &a);
+        let b_counts = counts_for_nbt(&contents, &b);
+        assert_eq!(a_counts, [10, 64]);
+        assert_eq!(b_counts, [16]);
+        assert_eq!(
+            a_counts
+                .iter()
+                .chain(&b_counts)
+                .map(|count| u64::from(*count))
+                .sum::<u64>(),
+            initial_count
+        );
+        eprintln!(
+            "after rejected partial shift: A={a_counts:?}, B={b_counts:?}, total={initial_count}"
+        );
+    }
+    assert_eq!(
+        first_id,
+        clientbound::SET_CONTAINER_SLOT,
+        "partial shift must be accepted; got packet {first_id:#x}, disconnect={:?}",
+        (first_id == clientbound::DISCONNECT).then(|| decode_disconnect(&first))
+    );
+    let (_, next_state, source_slot, source_count) = decode_slot_update(body(&first));
+    assert_eq!((next_state, source_slot, source_count), (1, 3, 10));
+    let second = client.read_frame().expect("destination slot update");
+    assert_eq!(packet_id(&second), clientbound::SET_CONTAINER_SLOT);
+    let (_, next_state, destination_slot, destination_count) = decode_slot_update(body(&second));
+    assert_eq!(
+        (next_state, destination_slot, destination_count),
+        (1, 1, 64)
+    );
+    let cursor = client.read_frame().expect("unchanged cursor update");
+    assert_eq!(packet_id(&cursor), clientbound::SET_CONTAINER_SLOT);
+    assert_eq!(decode_slot_update(body(&cursor)).3, 0);
+
+    assert!(server.signal("TERM"));
+    assert_eq!(server.wait_exit(Duration::from_secs(15)).code(), Some(0));
+}
+
+#[test]
+fn item_nbt_bytes_survive_pickup_and_placement() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let tag = seed_metadata_world(dir.path());
+    let expected_nbt = horizon_nbt::to_bytes(&horizon_nbt::NamedTag::root(tag.clone()));
+    let config = config(dir.path());
+    let mut server = ServerProcess::spawn(None, &["--config", config.to_str().expect("path")]);
+    let mut client = log_in(&server);
+    let (window, state, contents) = open_chest_with_tagged_items(&mut client);
+    assert!(
+        contents
+            .windows(expected_nbt.len())
+            .any(|bytes| bytes == expected_nbt),
+        "initial contents must contain the full custom-name, damage and custom-data NBT"
+    );
+
+    click(&mut client, window, state, 0, 0, None);
+    let emptied = client.read_frame().expect("emptied source slot");
+    assert_eq!(packet_id(&emptied), clientbound::SET_CONTAINER_SLOT);
+    let cursor = client.read_frame().expect("picked-up cursor");
+    assert_eq!(packet_id(&cursor), clientbound::SET_CONTAINER_SLOT);
+    assert_eq!(slot_nbt_wire(&cursor), expected_nbt);
+
+    let carried = SlotStack {
+        name: "minecraft:stone".into(),
+        item_id: 1,
+        count: 20,
+        nbt: Some(tag),
+    };
+    click(&mut client, window, 1, 1, 0, Some(carried));
+    let placed = client.read_frame().expect("placed slot");
+    assert_eq!(packet_id(&placed), clientbound::SET_CONTAINER_SLOT);
+    assert_eq!(slot_nbt_wire(&placed), expected_nbt);
+
+    assert!(server.signal("TERM"));
+    assert_eq!(server.wait_exit(Duration::from_secs(15)).code(), Some(0));
+}
+
+#[test]
+fn wrong_window_unknown_mode_forged_nbt_and_post_close_clicks_do_not_move_items() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    seed_separate_container_world(dir.path());
+    let config = config(dir.path());
+    let mut server = ServerProcess::spawn(None, &["--config", config.to_str().expect("path")]);
+    let mut client = log_in(&server);
+    let (window, state, initial_count) = open_chest(&mut client);
+    assert_eq!(initial_count, 128);
+
+    click(&mut client, window.wrapping_add(1), state, 0, 0, None);
+    let close = client.read_frame().expect("wrong-window close response");
+    assert_eq!(packet_id(&close), clientbound::CLOSE_CONTAINER);
+
+    let (window, state, reopened_count) = open_chest(&mut client);
+    assert_eq!(reopened_count, initial_count);
+    click(&mut client, window, state, 0, 99, None);
+    expect_no_packet(&mut client);
+
+    let forged = SlotStack {
+        name: "minecraft:stone".into(),
+        item_id: 1,
+        count: 64,
+        nbt: Some(NbtTag::Compound(BTreeMap::from([(
+            "id".to_string(),
+            NbtTag::String("minecraft:diamond".to_string()),
+        )]))),
+    };
+    click(&mut client, window, state, 0, 0, Some(forged));
+    expect_no_packet(&mut client);
+
+    let mut close = VarInt::new(serverbound::CLOSE_CONTAINER).to_bytes();
+    close.push(window);
+    client.send_frame(&close).expect("close window");
+    click(&mut client, window, state, 0, 0, None);
+    expect_no_packet(&mut client);
+
+    let mut observer = log_in(&server);
+    let (_, _, final_count) = open_chest(&mut observer);
+    assert_eq!(final_count, initial_count);
+    assert!(server.signal("TERM"));
+    assert_eq!(server.wait_exit(Duration::from_secs(15)).code(), Some(0));
+}
+
+#[test]
+fn huge_declared_click_nbt_is_rejected_without_mutating_container_state() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    seed_separate_container_world(dir.path());
+    let config = config(dir.path());
+    let mut server = ServerProcess::spawn(None, &["--config", config.to_str().expect("path")]);
+    let mut client = log_in(&server);
+    let (window, state, initial_count) = open_chest(&mut client);
+
+    // A tiny packet declares a 16 MiB NBT byte array but supplies no array body.
+    // The protocol frame limit is applied before decoding, and NBT must return a
+    // typed malformed-click disconnect rather than panic or change the chest.
+    let mut malformed = VarInt::new(serverbound::CLICK_CONTAINER).to_bytes();
+    malformed.push(window);
+    VarInt::new(state).write_to(&mut malformed);
+    malformed.extend_from_slice(&0i16.to_be_bytes());
+    malformed.push(0); // left button
+    VarInt::new(0).write_to(&mut malformed); // normal mode
+    VarInt::new(0).write_to(&mut malformed); // no client changed slots
+    malformed.push(1); // carried stack present
+    VarInt::new(1).write_to(&mut malformed); // stone registry id
+    malformed.push(1); // stack count
+    malformed.extend_from_slice(&[
+        10, 0, 0, // named root compound
+        7, 0, 4, b'H', b'u', b'g', b'e', // named byte-array field
+    ]);
+    malformed.extend_from_slice(&16_777_216i32.to_be_bytes());
+    client
+        .send_frame(&malformed)
+        .expect("malformed huge-NBT click");
+    let disconnect = client.read_frame().expect("typed malformed-NBT disconnect");
+    assert_eq!(packet_id(&disconnect), clientbound::DISCONNECT);
+    assert!(String::from_utf8_lossy(body(&disconnect)).contains("Malformed Click Container"));
+    assert!(!format!("{}\n{}", server.stdout_text(), server.stderr_text()).contains("panicked"));
+
+    let mut observer = log_in(&server);
+    let (_, _, final_count) = open_chest(&mut observer);
+    assert_eq!(final_count, initial_count);
     assert!(server.signal("TERM"));
     assert_eq!(server.wait_exit(Duration::from_secs(15)).code(), Some(0));
 }
