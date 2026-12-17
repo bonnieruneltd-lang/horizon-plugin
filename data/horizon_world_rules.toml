@@ -55,7 +55,8 @@ default_group = "default"
 max_inheritance_depth = 32
 
 [foundation.save]
-# Save intervals and atomicity. Writes are temp-file + fsync + rename.
+# Save intervals and atomicity. The server reads interval_secs (default 30);
+# writes are temp-file + fsync + rename.
 interval_secs = 30
 keep_backups = 2
 per_region_files = true

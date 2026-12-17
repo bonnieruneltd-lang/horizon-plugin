@@ -3,7 +3,7 @@ use horizon_core::{BlockPos, RegionId};
 use horizon_nbt::NbtTag;
 use horizon_persistence::{
     atomic_write, decode_snapshot, encode_snapshot, leftover_temp_files, read_exact_file,
-    RegionStore, Snapshot, StoreError,
+    read_if_exists, PayloadKind, RegionStore, Snapshot, StoreError, MAX_REGION_FILE_BYTES,
 };
 
 fn entity(index: i32) -> BlockEntity {
@@ -103,4 +103,136 @@ fn every_container_stack_survives_a_store_round_trip() {
         assert_eq!(before.to_bytes(), after.to_bytes());
         assert_eq!(before.content_checksum(), after.content_checksum());
     }
+}
+
+#[test]
+fn opaque_payloads_are_kind_discriminated_and_checksummed() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = RegionStore::new(dir.path());
+    let bytes = vec![0, 1, 2, 0xff, 0, 42];
+    store
+        .save_payload(RegionId(8), PayloadKind::Chunks, bytes.clone())
+        .unwrap();
+    let loaded = store
+        .load_payload(RegionId(8))
+        .unwrap()
+        .expect("saved payload");
+    assert_eq!(loaded.region, RegionId(8));
+    assert_eq!(loaded.kind, PayloadKind::Chunks);
+    assert_eq!(loaded.bytes, bytes);
+    assert!(matches!(
+        store.load(RegionId(8)),
+        Err(StoreError::Corruption(message)) if message.contains("expected BlockEntities")
+    ));
+
+    let path = store.path(RegionId(8));
+    let mut corrupt = read_exact_file(&path).unwrap();
+    let last = corrupt.len() - 1;
+    corrupt[last] ^= 0x80;
+    atomic_write(&path, &corrupt).unwrap();
+    assert!(matches!(
+        store.load_payload(RegionId(8)),
+        Err(StoreError::Corruption(message)) if message.contains("checksum")
+    ));
+
+    // A kind unsupported by this binary is rejected before use.
+    store
+        .save_payload(RegionId(8), PayloadKind::Chunks, vec![9])
+        .unwrap();
+    let mut unsupported_kind = read_exact_file(&path).unwrap();
+    unsupported_kind[12] = 99;
+    atomic_write(&path, &unsupported_kind).unwrap();
+    assert!(matches!(
+        store.load_payload(RegionId(8)),
+        Err(StoreError::Corruption(message)) if message.contains("payload kind")
+    ));
+}
+
+#[test]
+fn leftover_temp_is_reported_and_explicit_recovery_keeps_committed_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = RegionStore::new(dir.path());
+    let committed = b"committed column bytes".to_vec();
+    store
+        .save_payload(RegionId(9), PayloadKind::Chunks, committed.clone())
+        .unwrap();
+    std::fs::write(
+        dir.path().join(".region-9.dat.tmp-killed-writer"),
+        b"partial replacement",
+    )
+    .unwrap();
+
+    assert!(matches!(
+        store.load_payload(RegionId(9)),
+        Err(StoreError::LeftoverTemp {
+            region: RegionId(9),
+            ..
+        })
+    ));
+    assert_eq!(store.discard_leftover_temps(RegionId(9)).unwrap(), 1);
+    assert_eq!(
+        store.load_payload(RegionId(9)).unwrap().unwrap().bytes,
+        committed
+    );
+    assert!(leftover_temp_files(dir.path()).is_empty());
+}
+
+#[test]
+fn oversized_sparse_region_is_rejected_from_metadata_before_reading() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = RegionStore::new(dir.path());
+    let path = store.path(RegionId(10));
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len(MAX_REGION_FILE_BYTES + 1).unwrap();
+    drop(file);
+
+    assert!(matches!(
+        store.load_payload(RegionId(10)),
+        Err(StoreError::OversizedRegionFile {
+            path: rejected_path,
+            size,
+            maximum,
+        }) if rejected_path == path && size == MAX_REGION_FILE_BYTES + 1
+            && maximum == MAX_REGION_FILE_BYTES
+    ));
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().len(),
+        MAX_REGION_FILE_BYTES + 1,
+        "the sparse file remains untouched"
+    );
+}
+
+/// The generic whole-file helper used by the JSON-backed stores is bounded the
+/// same way the region store is: a file above the limit is refused from its
+/// metadata instead of being read, so no caller can be made to allocate a
+/// file-sized buffer by a corrupt or hostile path.
+#[test]
+fn read_if_exists_refuses_an_oversized_file_from_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let small = dir.path().join("small.json");
+    std::fs::write(&small, b"{}").unwrap();
+    assert_eq!(read_if_exists(&small).unwrap().as_deref(), Some(&b"{}"[..]));
+    assert_eq!(
+        read_if_exists(&dir.path().join("missing.json")).unwrap(),
+        None
+    );
+
+    let oversized = dir.path().join("oversized.json");
+    let file = std::fs::File::create(&oversized).unwrap();
+    file.set_len(MAX_REGION_FILE_BYTES + 1).unwrap();
+    drop(file);
+
+    let error = read_if_exists(&oversized).expect_err("oversized file must be refused");
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    let message = error.to_string();
+    assert!(
+        message.contains(&(MAX_REGION_FILE_BYTES + 1).to_string())
+            && message.contains(&MAX_REGION_FILE_BYTES.to_string()),
+        "the error names the size and the limit: {message}"
+    );
+    assert_eq!(
+        std::fs::metadata(&oversized).unwrap().len(),
+        MAX_REGION_FILE_BYTES + 1,
+        "the sparse file remains untouched"
+    );
 }

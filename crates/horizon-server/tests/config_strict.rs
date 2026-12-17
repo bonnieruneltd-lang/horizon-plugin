@@ -65,10 +65,24 @@ fn shipped_config_loads_with_every_flag_off() {
     assert_eq!(config.region_ids, vec![RegionId::new(0)]);
     assert!(config.worker_threads >= 1, "auto worker count resolves");
     assert_eq!(config.shutdown_drain.as_secs(), 5);
+    assert_eq!(config.save_interval.as_secs(), 30);
     let line = config.config_line();
     assert!(line.contains("protocol=763"), "{line}");
     assert!(line.contains("flags_enabled=0"), "{line}");
     assert!(line.contains("version=1.20.1"), "{line}");
+}
+
+#[test]
+fn save_interval_uses_foundation_save_config() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let text = DEFAULT_RULES_TOML.replace("interval_secs = 30", "interval_secs = 2");
+    assert_ne!(
+        text, DEFAULT_RULES_TOML,
+        "the configured interval is present"
+    );
+    let path = write(dir.path(), &text);
+    let config = config::load_path(&path).expect("configured save interval loads");
+    assert_eq!(config.save_interval.as_secs(), 2);
 }
 
 #[test]

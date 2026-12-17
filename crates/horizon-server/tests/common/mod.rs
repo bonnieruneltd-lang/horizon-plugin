@@ -293,6 +293,13 @@ impl ServerProcess {
         self.pid
     }
 
+    /// Sends SIGKILL directly through the child handle. Unlike [`Self::signal`]
+    /// this needs no `kill(1)` fork/exec, so a crash test can land inside a
+    /// write window that lasts only a few hundred milliseconds.
+    pub fn kill_now(&mut self) -> std::io::Result<()> {
+        self.child.kill()
+    }
+
     pub fn stdout_lines(&self) -> Vec<String> {
         self.stdout.lock().expect("stdout lock").clone()
     }

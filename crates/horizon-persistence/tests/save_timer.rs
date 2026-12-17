@@ -1,6 +1,8 @@
 use horizon_blockentity::{BlockEntity, BlockEntityKind, ItemStack};
 use horizon_core::{BlockPos, RegionId};
-use horizon_persistence::{DirtyTracker, RegionSnapshotSource, RegionStore, SaveTimer};
+use horizon_persistence::{
+    DirtyTracker, PayloadKind, RegionPayloadSource, RegionSnapshotSource, RegionStore, SaveTimer,
+};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
@@ -201,4 +203,64 @@ async fn run_loop_saves_on_the_interval_and_flushes_on_shutdown() {
     assert_eq!(tracker.dirty_count(), 0);
     let loaded = store.load(RegionId(5)).unwrap().expect("saved on shutdown");
     assert_eq!(loaded.entities.len(), 2);
+}
+
+struct OpaqueSource(Option<Vec<u8>>);
+
+impl RegionPayloadSource for OpaqueSource {
+    fn payload(&self, _region: RegionId) -> Result<Option<(PayloadKind, Vec<u8>)>, String> {
+        Ok(self.0.clone().map(|bytes| (PayloadKind::Chunks, bytes)))
+    }
+}
+
+struct FailingSource;
+
+impl RegionPayloadSource for FailingSource {
+    fn payload(&self, _region: RegionId) -> Result<Option<(PayloadKind, Vec<u8>)>, String> {
+        Err("snapshot serialization failed".to_string())
+    }
+}
+
+#[tokio::test]
+async fn payload_timer_persists_opaque_bytes_and_skips_absent_payloads() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(RegionStore::new(dir.path()));
+    let tracker = Arc::new(DirtyTracker::new());
+    let timer = SaveTimer::new_payload(
+        Arc::clone(&store),
+        Arc::clone(&tracker),
+        Arc::new(OpaqueSource(Some(vec![0, 4, 0xff, 9]))),
+        Duration::from_millis(10),
+    );
+    tracker.mark(RegionId(11));
+    let report = timer.save_dirty_once().await;
+    assert_eq!(report.written, vec![RegionId(11)]);
+    assert_eq!(
+        store.load_payload(RegionId(11)).unwrap().unwrap().bytes,
+        vec![0, 4, 0xff, 9]
+    );
+
+    let no_payload = SaveTimer::new_payload(
+        Arc::clone(&store),
+        Arc::clone(&tracker),
+        Arc::new(OpaqueSource(None)),
+        Duration::from_millis(10),
+    );
+    tracker.mark(RegionId(12));
+    let report = no_payload.save_dirty_once().await;
+    assert_eq!(report.skipped, vec![RegionId(12)]);
+    assert!(!tracker.is_dirty(RegionId(12)));
+    assert!(store.load_payload(RegionId(12)).unwrap().is_none());
+
+    let failing = SaveTimer::new_payload(
+        Arc::clone(&store),
+        Arc::clone(&tracker),
+        Arc::new(FailingSource),
+        Duration::from_millis(10),
+    );
+    tracker.mark(RegionId(13));
+    let report = failing.save_dirty_once().await;
+    assert_eq!(report.failed.len(), 1);
+    assert!(tracker.is_dirty(RegionId(13)));
+    assert!(store.load_payload(RegionId(13)).unwrap().is_none());
 }

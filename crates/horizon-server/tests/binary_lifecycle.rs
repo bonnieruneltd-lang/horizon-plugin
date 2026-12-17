@@ -78,6 +78,31 @@ fn a_missing_config_exits_nonzero_naming_the_path() {
 }
 
 #[test]
+fn refuses_to_start_when_a_region_file_exceeds_the_size_limit() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = config_for(dir.path(), 5);
+    let regions = dir.path().join("world/regions");
+    std::fs::create_dir_all(&regions).expect("create regions directory");
+    let oversized =
+        std::fs::File::create(regions.join("region-0.dat")).expect("create sparse file");
+    oversized
+        .set_len(horizon_persistence::MAX_REGION_FILE_BYTES + 1)
+        .expect("make sparse file exceed the cap");
+    drop(oversized);
+
+    let mut process = spawn_with_config(&config);
+    let status = process.wait_exit(Duration::from_secs(20));
+    assert_eq!(status.code(), Some(1), "oversized world refuses startup");
+    let stderr = process.stderr_text();
+    assert!(
+        stderr.contains("too large")
+            && stderr.contains(&horizon_persistence::MAX_REGION_FILE_BYTES.to_string()),
+        "startup names the oversized region and configured cap: {stderr}"
+    );
+    assert_eq!(process.count_lines("LISTENING"), 0, "no listener is opened");
+}
+
+#[test]
 fn a_bad_argument_exits_two_with_usage() {
     let mut process = ServerProcess::spawn(None, &["--nope"]);
     let status = process.wait_exit(Duration::from_secs(20));
@@ -140,7 +165,7 @@ fn starts_binds_logs_the_loaded_config_and_answers_a_status_ping() {
         process.stderr_text()
     );
     assert_eq!(
-        process.count_lines("save hook: no-op"),
+        process.count_lines("save hook: no-op after region flush complete"),
         1,
         "the save hook runs exactly once"
     );
@@ -203,7 +228,10 @@ fn sigterm_drains_an_in_flight_status_ping_and_stops_accepting() {
         "in-flight drain exits 0\nstderr:\n{}",
         process.stderr_text()
     );
-    assert_eq!(process.count_lines("save hook: no-op"), 1);
+    assert_eq!(
+        process.count_lines("save hook: no-op after region flush complete"),
+        1
+    );
     assert!(!process.stderr_text().contains("panicked"));
 }
 
@@ -237,7 +265,7 @@ fn a_second_signal_during_the_drain_exits_two_without_double_saving() {
     );
     assert!(!stderr.contains("panicked"), "{stderr}");
     assert_eq!(
-        process.count_lines("save hook: no-op"),
+        process.count_lines("save hook: no-op after region flush complete"),
         0,
         "the forced exit happens before the save hook, never twice"
     );
@@ -258,7 +286,7 @@ fn a_redundant_signal_after_a_clean_exit_does_not_save_twice() {
         "kill must fail once the process has exited"
     );
     assert_eq!(
-        process.count_lines("save hook: no-op"),
+        process.count_lines("save hook: no-op after region flush complete"),
         1,
         "exactly one save across the whole lifetime"
     );
