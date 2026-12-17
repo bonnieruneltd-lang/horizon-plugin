@@ -15,9 +15,12 @@ pub mod store;
 pub mod timer;
 
 pub use dirty::DirtyTracker;
-pub use snapshot::{decode_snapshot, encode_snapshot, Snapshot};
+pub use snapshot::{
+    decode_region_payload, decode_snapshot, encode_region_payload, encode_snapshot, PayloadKind,
+    RegionPayload, Snapshot,
+};
 pub use store::{RegionStore, StoreError};
-pub use timer::{RegionSnapshotSource, SaveReport, SaveTimer};
+pub use timer::{RegionPayloadSource, RegionSnapshotSource, SaveReport, SaveTimer};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 

@@ -1,5 +1,6 @@
+use crate::PayloadKind;
 use crate::{DirtyTracker, RegionStore};
-use horizon_blockentity::BlockEntity;
+use horizon_blockentity::{encode_region_snapshot, BlockEntity};
 use horizon_core::RegionId;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -11,9 +12,32 @@ pub trait RegionSnapshotSource: Send + Sync {
     fn snapshot(&self, region: RegionId) -> Vec<BlockEntity>;
 }
 
+/// Supplies an owned opaque payload for a region.
+///
+/// Implementations own the region handoff: the bytes must be captured on the
+/// owning region's execution context, before this synchronous callback returns.
+/// The timer holds no region lock and performs no await while the callback runs.
+pub trait RegionPayloadSource: Send + Sync {
+    /// `None` means there is currently no payload to persist for this region.
+    fn payload(&self, region: RegionId) -> Result<Option<(PayloadKind, Vec<u8>)>, String>;
+}
+
+struct EntityPayloadSource {
+    source: Arc<dyn RegionSnapshotSource>,
+}
+
+impl RegionPayloadSource for EntityPayloadSource {
+    fn payload(&self, region: RegionId) -> Result<Option<(PayloadKind, Vec<u8>)>, String> {
+        let entities = self.source.snapshot(region);
+        let bytes = horizon_nbt::to_bytes(&encode_region_snapshot(&entities));
+        Ok(Some((PayloadKind::BlockEntities, bytes)))
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct SaveReport {
     pub written: Vec<RegionId>,
+    pub skipped: Vec<RegionId>,
     pub failed: Vec<(RegionId, String)>,
     pub dirty_at_start: usize,
     pub elapsed: Duration,
@@ -29,7 +53,7 @@ impl SaveReport {
 pub struct SaveTimer {
     store: Arc<RegionStore>,
     tracker: Arc<DirtyTracker>,
-    source: Arc<dyn RegionSnapshotSource>,
+    source: Arc<dyn RegionPayloadSource>,
     interval: Duration,
 }
 
@@ -38,6 +62,18 @@ impl SaveTimer {
         store: Arc<RegionStore>,
         tracker: Arc<DirtyTracker>,
         source: Arc<dyn RegionSnapshotSource>,
+        interval: Duration,
+    ) -> Self {
+        let source = Arc::new(EntityPayloadSource { source });
+        Self::new_payload(store, tracker, source, interval)
+    }
+
+    /// Builds a timer over opaque region payloads. `new` remains available as
+    /// the block-entity compatibility adapter.
+    pub fn new_payload(
+        store: Arc<RegionStore>,
+        tracker: Arc<DirtyTracker>,
+        source: Arc<dyn RegionPayloadSource>,
         interval: Duration,
     ) -> Self {
         Self {
@@ -60,12 +96,25 @@ impl SaveTimer {
         };
 
         for (region, generation) in dirty {
-            let entities = self.source.snapshot(region);
+            let source_result = self.source.payload(region);
+            let (kind, payload) = match source_result {
+                Ok(Some(payload)) => payload,
+                Ok(None) => {
+                    self.tracker.clear_if(region, generation);
+                    report.skipped.push(region);
+                    continue;
+                }
+                Err(error) => {
+                    report.failed.push((region, error));
+                    continue;
+                }
+            };
             let store = Arc::clone(&self.store);
-            let result = tokio::task::spawn_blocking(move || store.save_entities(region, entities))
-                .await
-                .map_err(|error| error.to_string())
-                .and_then(|result| result.map_err(|error| error.to_string()));
+            let result =
+                tokio::task::spawn_blocking(move || store.save_payload(region, kind, payload))
+                    .await
+                    .map_err(|error| error.to_string())
+                    .and_then(|result| result.map_err(|error| error.to_string()));
 
             match result {
                 Ok(_path) => {
