@@ -159,6 +159,9 @@ impl ClickWindow {
         }
         for _ in 0..changed {
             reader.read_i16()?;
+            // Client-provided changed slots are decoded and bounded for wire
+            // correctness, but never trusted as authoritative state.
+            reader.read_slot(names)?;
         }
         let carried = reader.read_slot(names)?;
         reader.finish()?;

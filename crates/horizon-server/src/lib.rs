@@ -42,6 +42,7 @@
 
 pub mod adapters;
 pub mod config;
+pub mod inventory;
 pub mod logging;
 pub mod net;
 pub mod ops;

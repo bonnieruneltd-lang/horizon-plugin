@@ -194,6 +194,11 @@ impl ChunkColumn {
         &self.block_entities
     }
 
+    /// Block entities for region-owner updates.
+    pub fn block_entities_mut(&mut self) -> &mut [BlockEntity] {
+        &mut self.block_entities
+    }
+
     /// Appends a block entity.
     pub fn push_block_entity(&mut self, entity: BlockEntity) {
         self.block_entities.push(entity);

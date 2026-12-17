@@ -5,6 +5,7 @@ use super::fixture;
 use super::WorldError;
 use crate::net::state::ClientboundId;
 use horizon_core::RegionId;
+use horizon_nbt::NbtTag;
 use horizon_persistence::{
     DirtyTracker, PayloadKind, RegionPayloadSource, RegionStore, StoreError,
 };
@@ -53,6 +54,12 @@ enum OwnerCommand {
         block: u32,
         reply: mpsc::Sender<Result<(), ChunkStoreError>>,
     },
+    SetBlockEntity {
+        key: ColumnKey,
+        expected: NbtTag,
+        entity: super::chunk::BlockEntity,
+        reply: mpsc::Sender<Result<(), ChunkStoreError>>,
+    },
     Snapshot {
         reply: mpsc::Sender<PayloadResult>,
     },
@@ -71,6 +78,8 @@ pub enum ChunkStoreError {
     MissingRegion(RegionId),
     #[error("chunk column {x}/{z} is not present in region {region}")]
     MissingColumn { region: RegionId, x: i32, z: i32 },
+    #[error("block entity changed while the click was being resolved")]
+    EntityConflict,
     #[error("region owner stopped unexpectedly")]
     OwnerStopped,
     #[error("failed to start region owner: {0}")]
@@ -199,6 +208,22 @@ impl ChunkStore {
             .ok_or(ChunkStoreError::MissingRegion(region))?;
         owner.set_block(chunk, position, block)
     }
+
+    /// Replaces one block entity in its owning column. The region owner performs
+    /// the compare-and-replace while holding its write ownership.
+    pub fn set_block_entity(
+        &self,
+        region: RegionId,
+        chunk: ColumnKey,
+        expected: NbtTag,
+        entity: super::chunk::BlockEntity,
+    ) -> Result<(), ChunkStoreError> {
+        let owner = self
+            .regions
+            .get(&region)
+            .ok_or(ChunkStoreError::MissingRegion(region))?;
+        owner.set_block_entity(chunk, expected, entity)
+    }
 }
 
 impl RegionPayloadSource for ChunkStore {
@@ -255,6 +280,24 @@ impl RegionOwner {
         receiver.recv().map_err(|_| ChunkStoreError::OwnerStopped)?
     }
 
+    fn set_block_entity(
+        &self,
+        key: ColumnKey,
+        expected: NbtTag,
+        entity: super::chunk::BlockEntity,
+    ) -> Result<(), ChunkStoreError> {
+        let (reply, receiver) = mpsc::channel();
+        self.sender
+            .send(OwnerCommand::SetBlockEntity {
+                key,
+                expected,
+                entity,
+                reply,
+            })
+            .map_err(|_| ChunkStoreError::OwnerStopped)?;
+        receiver.recv().map_err(|_| ChunkStoreError::OwnerStopped)?
+    }
+
     fn snapshot(&self) -> Result<Option<(PayloadKind, Vec<u8>)>, String> {
         let (reply, receiver) = mpsc::channel();
         self.sender
@@ -298,6 +341,41 @@ fn region_owner_loop(
                     Some(column) => column
                         .set_block(x, y, z, block)
                         .map_err(ChunkStoreError::World),
+                    None => Err(ChunkStoreError::MissingColumn {
+                        region,
+                        x: key.0,
+                        z: key.1,
+                    }),
+                };
+                if result.is_ok() {
+                    dirty.mark(region);
+                }
+                let _ = reply.send(result);
+            }
+            OwnerCommand::SetBlockEntity {
+                key,
+                expected,
+                entity,
+                reply,
+            } => {
+                let result = match columns.get_mut(&key) {
+                    Some(column) => {
+                        let entities = column.block_entities_mut();
+                        match entities.iter_mut().find(|current| {
+                            current.x() == entity.x()
+                                && current.z() == entity.z()
+                                && current.y == entity.y
+                        }) {
+                            Some(current) if current.data == expected => {
+                                *current = entity;
+                                Ok(())
+                            }
+                            Some(_) => Err(ChunkStoreError::EntityConflict),
+                            None => Err(ChunkStoreError::Corruption(
+                                "block entity disappeared before update".into(),
+                            )),
+                        }
+                    }
                     None => Err(ChunkStoreError::MissingColumn {
                         region,
                         x: key.0,
