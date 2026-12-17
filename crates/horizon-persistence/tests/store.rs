@@ -3,7 +3,7 @@ use horizon_core::{BlockPos, RegionId};
 use horizon_nbt::NbtTag;
 use horizon_persistence::{
     atomic_write, decode_snapshot, encode_snapshot, leftover_temp_files, read_exact_file,
-    PayloadKind, RegionStore, Snapshot, StoreError, MAX_REGION_FILE_BYTES,
+    read_if_exists, PayloadKind, RegionStore, Snapshot, StoreError, MAX_REGION_FILE_BYTES,
 };
 
 fn entity(index: i32) -> BlockEntity {
@@ -197,6 +197,41 @@ fn oversized_sparse_region_is_rejected_from_metadata_before_reading() {
     ));
     assert_eq!(
         std::fs::metadata(&path).unwrap().len(),
+        MAX_REGION_FILE_BYTES + 1,
+        "the sparse file remains untouched"
+    );
+}
+
+/// The generic whole-file helper used by the JSON-backed stores is bounded the
+/// same way the region store is: a file above the limit is refused from its
+/// metadata instead of being read, so no caller can be made to allocate a
+/// file-sized buffer by a corrupt or hostile path.
+#[test]
+fn read_if_exists_refuses_an_oversized_file_from_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let small = dir.path().join("small.json");
+    std::fs::write(&small, b"{}").unwrap();
+    assert_eq!(read_if_exists(&small).unwrap().as_deref(), Some(&b"{}"[..]));
+    assert_eq!(
+        read_if_exists(&dir.path().join("missing.json")).unwrap(),
+        None
+    );
+
+    let oversized = dir.path().join("oversized.json");
+    let file = std::fs::File::create(&oversized).unwrap();
+    file.set_len(MAX_REGION_FILE_BYTES + 1).unwrap();
+    drop(file);
+
+    let error = read_if_exists(&oversized).expect_err("oversized file must be refused");
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    let message = error.to_string();
+    assert!(
+        message.contains(&(MAX_REGION_FILE_BYTES + 1).to_string())
+            && message.contains(&MAX_REGION_FILE_BYTES.to_string()),
+        "the error names the size and the limit: {message}"
+    );
+    assert_eq!(
+        std::fs::metadata(&oversized).unwrap().len(),
         MAX_REGION_FILE_BYTES + 1,
         "the sparse file remains untouched"
     );

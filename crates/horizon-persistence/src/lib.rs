@@ -22,8 +22,9 @@ pub use snapshot::{
 pub use store::{RegionStore, StoreError};
 pub use timer::{RegionPayloadSource, RegionSnapshotSource, SaveReport, SaveTimer};
 
-/// Maximum on-disk size of a single region file. Files above this limit are
-/// rejected using metadata before the file body is allocated or read.
+/// Maximum on-disk size of a single persisted file. `RegionStore` and
+/// [`read_if_exists`] reject files above this limit from metadata before the
+/// file body is allocated or read.
 pub const MAX_REGION_FILE_BYTES: u64 = 256 * 1024 * 1024;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -66,13 +67,28 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     result
 }
 
-/// Reads a whole file, returning `None` when it does not exist.
+/// Reads a whole file, returning `None` when it does not exist. A file larger
+/// than [`MAX_REGION_FILE_BYTES`] is refused from its metadata, so a hostile or
+/// corrupt path cannot make the caller allocate a file-sized buffer.
 pub fn read_if_exists(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
-    match std::fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
+    match std::fs::metadata(path) {
+        Ok(metadata) => {
+            if metadata.len() > MAX_REGION_FILE_BYTES {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!(
+                        "refusing to read {}: {} bytes exceeds the {}-byte limit",
+                        path.display(),
+                        metadata.len(),
+                        MAX_REGION_FILE_BYTES
+                    ),
+                ));
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
     }
+    std::fs::read(path).map(Some)
 }
 
 /// Lists leftover temp files in a directory (should always be empty after a
