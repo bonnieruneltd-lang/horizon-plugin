@@ -3,6 +3,8 @@ use crate::snapshot::{
     decode_region_payload, encode_region_payload, PayloadKind, RegionPayload, Snapshot,
 };
 use horizon_core::RegionId;
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, thiserror::Error)]
@@ -11,6 +13,15 @@ pub enum StoreError {
     Io(#[from] std::io::Error),
     #[error("corrupt region file: {0}")]
     Corruption(String),
+    #[error(
+        "region file {} is too large: {size} bytes exceeds the {maximum}-byte limit",
+        path.display()
+    )]
+    OversizedRegionFile {
+        path: PathBuf,
+        size: u64,
+        maximum: u64,
+    },
     #[error("block-entity codec error: {0}")]
     BlockEntity(#[from] horizon_blockentity::BeError),
     #[error("nbt error: {0}")]
@@ -101,7 +112,7 @@ impl RegionStore {
             return Err(StoreError::LeftoverTemp { region, path });
         }
         let path = self.path(region);
-        let bytes = match crate::read_if_exists(&path)? {
+        let bytes = match read_region_file_if_exists(&path)? {
             Some(bytes) => bytes,
             None => return Ok(None),
         };
@@ -177,4 +188,35 @@ impl RegionStore {
             Err(error) => Err(error),
         }
     }
+}
+
+fn read_region_file_if_exists(path: &Path) -> Result<Option<Vec<u8>>, StoreError> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let size = file.metadata()?.len();
+    if size > crate::MAX_REGION_FILE_BYTES {
+        return Err(StoreError::OversizedRegionFile {
+            path: path.to_path_buf(),
+            size,
+            maximum: crate::MAX_REGION_FILE_BYTES,
+        });
+    }
+
+    // Allocate only after the metadata check. The bounded reader also covers a
+    // file that grows after metadata was sampled, without allowing unbounded
+    // growth through `read_to_end`.
+    let mut bytes = Vec::with_capacity(size as usize);
+    file.take(crate::MAX_REGION_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > crate::MAX_REGION_FILE_BYTES {
+        return Err(StoreError::OversizedRegionFile {
+            path: path.to_path_buf(),
+            size: bytes.len() as u64,
+            maximum: crate::MAX_REGION_FILE_BYTES,
+        });
+    }
+    Ok(Some(bytes))
 }

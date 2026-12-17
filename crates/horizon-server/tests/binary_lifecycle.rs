@@ -78,6 +78,31 @@ fn a_missing_config_exits_nonzero_naming_the_path() {
 }
 
 #[test]
+fn refuses_to_start_when_a_region_file_exceeds_the_size_limit() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = config_for(dir.path(), 5);
+    let regions = dir.path().join("world/regions");
+    std::fs::create_dir_all(&regions).expect("create regions directory");
+    let oversized =
+        std::fs::File::create(regions.join("region-0.dat")).expect("create sparse file");
+    oversized
+        .set_len(horizon_persistence::MAX_REGION_FILE_BYTES + 1)
+        .expect("make sparse file exceed the cap");
+    drop(oversized);
+
+    let mut process = spawn_with_config(&config);
+    let status = process.wait_exit(Duration::from_secs(20));
+    assert_eq!(status.code(), Some(1), "oversized world refuses startup");
+    let stderr = process.stderr_text();
+    assert!(
+        stderr.contains("too large")
+            && stderr.contains(&horizon_persistence::MAX_REGION_FILE_BYTES.to_string()),
+        "startup names the oversized region and configured cap: {stderr}"
+    );
+    assert_eq!(process.count_lines("LISTENING"), 0, "no listener is opened");
+}
+
+#[test]
 fn a_bad_argument_exits_two_with_usage() {
     let mut process = ServerProcess::spawn(None, &["--nope"]);
     let status = process.wait_exit(Duration::from_secs(20));

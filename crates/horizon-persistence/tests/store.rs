@@ -3,7 +3,7 @@ use horizon_core::{BlockPos, RegionId};
 use horizon_nbt::NbtTag;
 use horizon_persistence::{
     atomic_write, decode_snapshot, encode_snapshot, leftover_temp_files, read_exact_file,
-    PayloadKind, RegionStore, Snapshot, StoreError,
+    PayloadKind, RegionStore, Snapshot, StoreError, MAX_REGION_FILE_BYTES,
 };
 
 fn entity(index: i32) -> BlockEntity {
@@ -175,4 +175,29 @@ fn leftover_temp_is_reported_and_explicit_recovery_keeps_committed_file() {
         committed
     );
     assert!(leftover_temp_files(dir.path()).is_empty());
+}
+
+#[test]
+fn oversized_sparse_region_is_rejected_from_metadata_before_reading() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = RegionStore::new(dir.path());
+    let path = store.path(RegionId(10));
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len(MAX_REGION_FILE_BYTES + 1).unwrap();
+    drop(file);
+
+    assert!(matches!(
+        store.load_payload(RegionId(10)),
+        Err(StoreError::OversizedRegionFile {
+            path: rejected_path,
+            size,
+            maximum,
+        }) if rejected_path == path && size == MAX_REGION_FILE_BYTES + 1
+            && maximum == MAX_REGION_FILE_BYTES
+    ));
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().len(),
+        MAX_REGION_FILE_BYTES + 1,
+        "the sparse file remains untouched"
+    );
 }

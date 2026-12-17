@@ -22,6 +22,10 @@ pub use snapshot::{
 pub use store::{RegionStore, StoreError};
 pub use timer::{RegionPayloadSource, RegionSnapshotSource, SaveReport, SaveTimer};
 
+/// Maximum on-disk size of a single region file. Files above this limit are
+/// rejected using metadata before the file body is allocated or read.
+pub const MAX_REGION_FILE_BYTES: u64 = 256 * 1024 * 1024;
+
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Writes `bytes` to `path` atomically. The temp file lives in the same
