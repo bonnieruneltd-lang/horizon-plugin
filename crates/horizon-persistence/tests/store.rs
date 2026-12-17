@@ -149,6 +149,24 @@ fn opaque_payloads_are_kind_discriminated_and_checksummed() {
 }
 
 #[test]
+fn unknown_region_file_versions_are_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = RegionStore::new(dir.path());
+    store
+        .save_payload(RegionId(14), PayloadKind::Chunks, vec![1, 2, 3])
+        .unwrap();
+    let path = store.path(RegionId(14));
+    let mut bytes = read_exact_file(&path).unwrap();
+    bytes[4..8].copy_from_slice(&99_u32.to_le_bytes());
+    atomic_write(&path, &bytes).unwrap();
+
+    assert!(matches!(
+        store.load_payload(RegionId(14)),
+        Err(StoreError::Corruption(message)) if message.contains("unsupported version 99")
+    ));
+}
+
+#[test]
 fn leftover_temp_is_reported_and_explicit_recovery_keeps_committed_file() {
     let dir = tempfile::tempdir().unwrap();
     let store = RegionStore::new(dir.path());
