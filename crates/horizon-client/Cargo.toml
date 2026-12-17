@@ -1,0 +1,19 @@
+[package]
+name = "horizon-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Headless protocol-763 acceptance client for Horizon"
+
+[dependencies]
+horizon-core.workspace = true
+horizon-nbt.workspace = true
+horizon-ui.workspace = true
+flate2 = "1"
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+horizon-probe = { path = "../horizon-probe" }

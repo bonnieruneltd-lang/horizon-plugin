@@ -136,6 +136,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "horizon-client"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "horizon-core",
+ "horizon-nbt",
+ "horizon-probe",
+ "horizon-ui",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "horizon-core"
 version = "0.1.0"
 dependencies = [
