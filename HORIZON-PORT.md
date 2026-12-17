@@ -144,6 +144,40 @@ plus named/locked barrel and every-kind round trips. Shipped flag remains
 as the destination, which makes the item 6 "stone at the destination" refusal
 possible.
 
+## Feature C - Vanilla comparators `[x]`
+
+Comparator semantics in `horizon-redstone`, behind
+`redstone.comparators_enabled = false`. Both engines implement compare and
+subtract mode with the documented rear/side rules, a one-engine-tick output
+latch, analogue strengths 0..=15 emitted into adjacent dust through the existing
+update queue, and a container-fullness API (`ContainerSignal`) that the server
+adapter supplies, so the redstone crate never reads container contents.
+
+| Item | Behaviour | Acceptance |
+| --- | --- | --- |
+| Compare mode | Output = rear input when rear >= strongest side input, else 0. | Output table in `crates/horizon-redstone/tests/comparators.rs`. |
+| Subtract mode | Output = rear - strongest side input, and 0 when a side input exceeds the rear. | Output table plus side-override integration test. |
+| Output latch | One engine tick (= one redstone tick) before the on transition latches; the analogue strength drives adjacent dust through the queue, never by out-of-band mutation. | Delay, chain and parity tests. |
+| Chain/analogue | A comparator reads dust, levers and other comparators, so a 3-comparator chain passes strength 13 unchanged. | Chain integration test. |
+| Container signal | `ContainerSignal::full_signal` is 0 for an empty container, else the documented fullness formula clamped to 1..=15; the formula is pinned by a golden table, not by an unchecked constant. | `container_fullness_golden_table`. |
+| Regions | Comparator chains respect the region boundary policy and two regions tick independently. | Two-region defer and isolation tests. |
+| Flag | `ComparatorSettings { enabled: false }` with `deny_unknown_fields`; disabled comparators are inert and behave byte-identically to `Block::Solid` (blocks and metrics). | Disabled no-op test. |
+
+Config table sketch (the integrator owns
+`data/horizon_world_rules.toml`; the snippet is handed over in
+`docs/feature-comparators.md`):
+
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `redstone.comparators_enabled` | bool | `false` | Enables comparator blocks in both engines; `false` leaves them inert. |
+
+Implementation: `crates/horizon-redstone/src/comparator.rs`, documentation
+`docs/feature-comparators.md`. Reference and fast engines replay three
+comparator differential scenarios (ladder, subtract pair, container-fed source)
+for 10,000 ticks with identical traces; the six pre-existing parity scenarios
+are unchanged. Shipped flag remains `false` for rollout: enabling needs a
+server end-to-end test that does not exist yet.
+
 ## Datapacks `[x]`
 
 Functions, loot tables, advancement triggers, density functions and

@@ -255,6 +255,7 @@ name = "horizon-redstone"
 version = "0.1.0"
 dependencies = [
  "horizon-core",
+ "serde",
  "thiserror",
 ]
 

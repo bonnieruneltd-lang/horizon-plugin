@@ -1,3 +1,4 @@
+use crate::comparator::ComparatorMode;
 use horizon_core::Direction;
 
 /// Simplified 1.20.1 redstone block set sufficient for the parity scenarios.
@@ -27,6 +28,15 @@ pub enum Block {
         pulse_until: u64,
         pending: Option<u64>,
         last_front: Option<u64>,
+    },
+    /// Redstone comparator. `facing` is the output side, `powered` the latched
+    /// on state and `pending` the next latch deadline, following the
+    /// [`Block::Repeater`] pattern. Semantics: [`crate::comparator`].
+    Comparator {
+        facing: Direction,
+        mode: ComparatorMode,
+        powered: bool,
+        pending: Option<(u64, bool)>,
     },
 }
 
@@ -66,8 +76,21 @@ impl Block {
         }
     }
 
+    pub fn comparator(facing: Direction, mode: ComparatorMode, powered: bool) -> Self {
+        Block::Comparator {
+            facing,
+            mode,
+            powered,
+            pending: None,
+        }
+    }
+
     pub fn is_dust(&self) -> bool {
         matches!(self, Block::Dust { .. })
+    }
+
+    pub fn is_comparator(&self) -> bool {
+        matches!(self, Block::Comparator { .. })
     }
 
     pub fn is_device(&self) -> bool {
@@ -77,6 +100,7 @@ impl Block {
                 | Block::Torch { .. }
                 | Block::Repeater { .. }
                 | Block::Observer { .. }
+                | Block::Comparator { .. }
         )
     }
 
@@ -84,12 +108,16 @@ impl Block {
         matches!(self, Block::Air)
     }
 
+    /// Strongest signal this block can emit. A comparator's analogue output is
+    /// computed at dispatch time (see `crate::comparator`), so this reports the
+    /// maximum a powered comparator can carry.
     pub fn power(&self) -> u8 {
         match self {
             Block::Dust { power } => *power,
             Block::Lever { on: true } => 15,
             Block::Repeater { powered: true, .. } => 15,
             Block::Torch { lit: true, .. } => 15,
+            Block::Comparator { powered: true, .. } => 15,
             _ => 0,
         }
     }
@@ -137,6 +165,17 @@ impl Block {
                 mix(6);
                 mix(facing.index() as u8);
                 mix(u8::from(*pulse_until != 0));
+            }
+            Block::Comparator {
+                facing,
+                mode,
+                powered,
+                ..
+            } => {
+                mix(7);
+                mix(facing.index() as u8);
+                mix(mode.index());
+                mix(u8::from(*powered));
             }
         }
         hash

@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod comparators;
+
 use horizon_core::{BlockPos, Direction};
 use horizon_redstone::{Block, FastEngine, RedstoneEngine, ReferenceEngine};
 use std::collections::BTreeMap;

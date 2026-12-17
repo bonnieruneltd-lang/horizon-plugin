@@ -6,11 +6,13 @@
 //!   networks with NetId propagation, recomputing only dirty networks.
 
 mod block;
+pub mod comparator;
 mod engine;
 mod networks;
 mod queue;
 
 pub use block::Block;
+pub use comparator::{ComparatorMode, ComparatorSettings, ContainerSignal};
 pub use engine::{EngineMetrics, FastEngine, RedstoneEngine, ReferenceEngine};
 pub use networks::WireNets;
 pub use queue::{PushResult, UpdateQueue};
