@@ -10,11 +10,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub mod dirty;
+pub mod player;
 pub mod snapshot;
 pub mod store;
 pub mod timer;
 
 pub use dirty::DirtyTracker;
+pub use player::{
+    decode_player_payload, encode_player_payload, PlayerPayload, PlayerPayloadKind, PlayerStore,
+};
 pub use snapshot::{
     decode_region_payload, decode_snapshot, encode_region_payload, encode_snapshot, PayloadKind,
     RegionPayload, Snapshot,
@@ -26,6 +30,9 @@ pub use timer::{RegionPayloadSource, RegionSnapshotSource, SaveReport, SaveTimer
 /// [`read_if_exists`] reject files above this limit from metadata before the
 /// file body is allocated or read.
 pub const MAX_REGION_FILE_BYTES: u64 = 256 * 1024 * 1024;
+/// Maximum on-disk size of one player data file. Player records are small and
+/// must not inherit the much larger region-file allocation limit.
+pub const MAX_PLAYER_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -71,16 +78,27 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// than [`MAX_REGION_FILE_BYTES`] is refused from its metadata, so a hostile or
 /// corrupt path cannot make the caller allocate a file-sized buffer.
 pub fn read_if_exists(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    read_if_exists_limited(path, MAX_REGION_FILE_BYTES)
+}
+
+/// Reads a whole file only when it exists and is at most `maximum_bytes`.
+///
+/// The streaming limit also covers a file that grows after metadata is sampled,
+/// avoiding an unbounded allocation if a file changes during the read.
+pub(crate) fn read_if_exists_limited(
+    path: &Path,
+    maximum_bytes: u64,
+) -> std::io::Result<Option<Vec<u8>>> {
     match std::fs::metadata(path) {
         Ok(metadata) => {
-            if metadata.len() > MAX_REGION_FILE_BYTES {
+            if metadata.len() > maximum_bytes {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     format!(
                         "refusing to read {}: {} bytes exceeds the {}-byte limit",
                         path.display(),
                         metadata.len(),
-                        MAX_REGION_FILE_BYTES
+                        maximum_bytes
                     ),
                 ));
             }
@@ -88,7 +106,33 @@ pub fn read_if_exists(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     }
-    std::fs::read(path).map(Some)
+    let file = File::open(path)?;
+    let size = file.metadata()?.len();
+    if size > maximum_bytes {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!(
+                "refusing to read {}: {} bytes exceeds the {}-byte limit",
+                path.display(),
+                size,
+                maximum_bytes
+            ),
+        ));
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    file.take(maximum_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > maximum_bytes {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!(
+                "refusing to read {}: more than {} bytes",
+                path.display(),
+                maximum_bytes
+            ),
+        ));
+    }
+    Ok(Some(bytes))
 }
 
 /// Lists leftover temp files in a directory (should always be empty after a

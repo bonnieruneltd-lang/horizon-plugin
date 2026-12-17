@@ -28,6 +28,8 @@ pub enum StoreError {
     Nbt(#[from] horizon_nbt::NbtError),
     #[error("leftover temp file for region {region}: {}", path.display())]
     LeftoverTemp { region: RegionId, path: PathBuf },
+    #[error("leftover temp file for player {player}: {}", path.display())]
+    LeftoverPlayerTemp { player: String, path: PathBuf },
 }
 
 /// Per-region files under a directory. File names are stable:
