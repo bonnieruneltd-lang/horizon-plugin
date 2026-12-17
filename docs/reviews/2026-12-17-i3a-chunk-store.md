@@ -69,15 +69,21 @@ the size and the limit. The bug tester re-confirmed with an allocation probe
 (largest request 98 bytes) and confirmed both callers — progression and the
 automation storage network — propagate the error instead of silently defaulting
 to empty state, which would have been worse than the allocation it prevents.
-3. **Encode cost is high.** Measured on this container with the unoptimized test
-profile: 200 columns -> 2,359,612 bytes in 4.7 s; 4,000 columns -> 47,192,012
-bytes in 97.6 s (about 24 ms per 11.8 KiB column, ~98k blocks). A save cycle over
-a large world would take minutes, and the crash tests are sized around it. Not a
-correctness defect, but a real performance risk to measure and fix before I7/I10;
-recorded as a known gap with a bench task.
+3. **Encode cost: corrected by measurement.** The lead's first number (about
+24 ms per 11.8 KiB column) was an unoptimized debug-profile measurement and must
+not be read as the shipping cost. The optimizer measured the same path properly
+(`bench-encode-cost.txt`, 5 samples per point, Intel Xeon Platinum 8581C, rustc
+1.100.1): release encode is 1.17 ms per column (298 ms for 256 columns) and
+debug is 20.9 ms per column; release decode is about 0.35 ms per column. Of the
+release encode, the isolated block-palette pass is 79.9% and section writing
+84.5% (overlapping stages). So a 256-column save costs roughly 0.3 s in release,
+not minutes — the crash tests were still sized around the debug cost. Recorded as
+a baseline, with the palette/second-pass hot spots named for later optimization
+(`section.rs` block rescan, `palette.rs` palette discovery plus a second packed
+values pass).
 4. **The recovery checkpoint rewrites an unchanged payload.** It exists to clear a
-leftover temp before serving that region. Safe but wasteful, and it gets more
-expensive with finding 3; keep until the save path is optimized.
+leftover temp before serving that region. Safe but wasteful, and it scales with
+the payload size; keep until the save path is optimized.
 5. **Wording:** "`[foundation.save].interval_secs` default 30 s" means the shipped
 TOML sets 30 s; the loader requires the field (no serde default) and errors when
 it is absent. Accepted scope, not a defect — the whole config file has the same
@@ -90,7 +96,7 @@ shape.
 - Only the configured region set is loaded; there is still no view-area
   streaming or unload on leave.
 - Inventory and container wiring over the store is I3b.
-- Encode cost (finding 3) and the checkpoint rewrite (finding 4).
+- Encode/decode baseline (finding 3) and the checkpoint rewrite (finding 4).
 
 ## Decision
 
