@@ -179,6 +179,8 @@ pub struct ServerConfig {
     /// Resolved tokio worker count (`[server].worker_threads = 0` means auto).
     pub worker_threads: usize,
     pub shutdown_drain: Duration,
+    /// `[foundation.save].interval_secs`; shipped default is 30 seconds.
+    pub save_interval: Duration,
     pub max_connections: usize,
     pub motd: String,
     pub max_players: u32,
@@ -218,6 +220,13 @@ impl ServerConfig {
                 ),
             });
         }
+        if !(1..=3600).contains(&rules.foundation.save.interval_secs) {
+            return Err(ConfigError::Field {
+                path,
+                field: "foundation.save.interval_secs",
+                message: "must be in 1..=3600".to_string(),
+            });
+        }
         let settings: &ServerSettings = &rules.server;
         let bind = format!("{}:{}", settings.bind, settings.port)
             .parse::<SocketAddr>()
@@ -234,6 +243,7 @@ impl ServerConfig {
             bind,
             worker_threads: resolve_worker_threads(settings.worker_threads),
             shutdown_drain: Duration::from_secs(settings.shutdown_drain_secs),
+            save_interval: Duration::from_secs(rules.foundation.save.interval_secs),
             max_connections: settings.max_connections as usize,
             motd: settings.motd.clone(),
             max_players: settings.max_players,
@@ -300,7 +310,7 @@ impl ServerConfig {
     pub fn config_line(&self) -> String {
         format!(
             "config path={} protocol={} version={} bind={} workers={} regions={} \
-             max_connections={} max_players={} drain={}s compression_threshold={} \
+             max_connections={} max_players={} drain={}s save_interval={}s compression_threshold={} \
              keep_alive={}s/{}s motd={:?} flags_enabled={}",
             self.path.display(),
             self.rules.meta.protocol,
@@ -311,6 +321,7 @@ impl ServerConfig {
             self.max_connections,
             self.max_players,
             self.shutdown_drain.as_secs(),
+            self.save_interval.as_secs(),
             self.compression_threshold,
             self.keep_alive_interval.as_secs(),
             self.keep_alive_timeout.as_secs(),

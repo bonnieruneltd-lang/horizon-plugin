@@ -170,7 +170,7 @@ impl Server {
             world.persistence(),
             world.dirty_tracker(),
             world.clone(),
-            Duration::from_secs(30),
+            config.save_interval,
         );
         let latest_save_failures = Arc::new(std::sync::Mutex::new(Vec::new()));
         let failures_for_task = Arc::clone(&latest_save_failures);

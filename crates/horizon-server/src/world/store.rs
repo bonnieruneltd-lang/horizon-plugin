@@ -97,6 +97,12 @@ impl ChunkStore {
                 Err(StoreError::LeftoverTemp { .. }) => {
                     let count = persistence.discard_leftover_temps(region)?;
                     recovered_temp_files += count;
+                    // The committed payload remains authoritative, but schedule
+                    // a fresh atomic checkpoint after recovering an interrupted
+                    // write so a subsequent crash has no stale temp to inspect.
+                    if count > 0 {
+                        dirty.mark(region);
+                    }
                     persistence.load_payload(region)?
                 }
                 Err(error) => return Err(error.into()),
