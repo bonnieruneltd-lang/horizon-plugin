@@ -1,7 +1,7 @@
 mod common;
 
 use common::*;
-use horizon_automation::{ChestRole, RoutingMode, StorageNetwork, NETWORK_VERSION};
+use horizon_automation::{ChestRole, NetworkError, RoutingMode, StorageNetwork, NETWORK_VERSION};
 use horizon_core::{BlockPos, RegionId};
 
 #[test]
@@ -65,4 +65,28 @@ fn missing_file_loads_an_empty_network() {
     let network = StorageNetwork::load(dir.path().join("missing.json"), storage()).unwrap();
     assert!(network.is_empty());
     assert_eq!(network.total_items(), 0);
+}
+
+#[test]
+fn oversized_network_file_surfaces_invalid_data_instead_of_empty_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("oversized-network.json");
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len(horizon_persistence::MAX_REGION_FILE_BYTES + 1)
+        .unwrap();
+    drop(file);
+
+    let error = StorageNetwork::load(&path, storage())
+        .expect_err("oversized network data must not silently default");
+    let NetworkError::Io(io_error) = error else {
+        panic!("expected typed network I/O error, got {error}");
+    };
+    assert_eq!(io_error.kind(), std::io::ErrorKind::InvalidData);
+    let message = io_error.to_string();
+    assert!(
+        message.contains(&path.display().to_string())
+            && message.contains(&(horizon_persistence::MAX_REGION_FILE_BYTES + 1).to_string())
+            && message.contains(&horizon_persistence::MAX_REGION_FILE_BYTES.to_string()),
+        "I/O error names path, size and limit: {message}"
+    );
 }

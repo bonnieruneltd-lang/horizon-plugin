@@ -62,6 +62,30 @@ fn corrupt_or_future_versions_fail_loudly() {
 }
 
 #[test]
+fn oversized_progression_file_surfaces_invalid_data_instead_of_empty_defaults() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("oversized-progression.json");
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len(horizon_persistence::MAX_REGION_FILE_BYTES + 1)
+        .unwrap();
+    drop(file);
+
+    let error = ProgressionStore::open(&path)
+        .expect_err("oversized progression data must not silently default");
+    let StoreError::Io(io_error) = error else {
+        panic!("expected typed progression I/O error, got {error}");
+    };
+    assert_eq!(io_error.kind(), std::io::ErrorKind::InvalidData);
+    let message = io_error.to_string();
+    assert!(
+        message.contains(&path.display().to_string())
+            && message.contains(&(horizon_persistence::MAX_REGION_FILE_BYTES + 1).to_string())
+            && message.contains(&horizon_persistence::MAX_REGION_FILE_BYTES.to_string()),
+        "I/O error names path, size and limit: {message}"
+    );
+}
+
+#[test]
 fn reloaded_services_keep_homes_warps_and_job_progress() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("progression.json");

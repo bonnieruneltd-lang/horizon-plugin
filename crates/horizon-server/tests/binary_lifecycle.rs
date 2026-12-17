@@ -103,6 +103,30 @@ fn refuses_to_start_when_a_region_file_exceeds_the_size_limit() {
 }
 
 #[test]
+fn corrupt_later_region_refuses_binary_startup_before_listening() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = config_for(dir.path(), 5);
+    let regions = dir.path().join("world/regions");
+    std::fs::create_dir_all(&regions).expect("create regions directory");
+    std::fs::write(regions.join("region-1.dat"), b"not a valid region payload")
+        .expect("corrupt only the later region");
+
+    let mut process = spawn_with_config(&config);
+    let status = process.wait_exit(Duration::from_secs(20));
+    assert_eq!(status.code(), Some(1), "corrupt world refuses startup");
+    let stderr = process.stderr_text();
+    assert!(
+        stderr.contains("corrupt") && stderr.contains("region"),
+        "startup reports the corrupt region: {stderr}"
+    );
+    assert_eq!(
+        process.count_lines("LISTENING"),
+        0,
+        "the listener is not opened after later-region corruption"
+    );
+}
+
+#[test]
 fn a_bad_argument_exits_two_with_usage() {
     let mut process = ServerProcess::spawn(None, &["--nope"]);
     let status = process.wait_exit(Duration::from_secs(20));
